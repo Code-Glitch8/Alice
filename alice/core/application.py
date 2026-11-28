@@ -161,7 +161,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
             {"role": "user", "content": prompt},
         ])
 
-    async def chat_with_tools(self, history: List[Dict[str, str]], tools: Optional[List[Dict]] = None) -> str:
+    async def chat_with_tools(self, history: List[Dict[str, str]], tools: Optional[List[Dict]] = None, on_delta=None) -> str:
         """Chat with the model and execute tool calls until a final answer is produced.
 
         Tool results are fed back through this single bounded loop. If Qwen emits
@@ -225,6 +225,21 @@ Only call tools when the user explicitly requests a computer action. For normal 
                 return await self._execute_planned_tasks(
                     history, original_request, [], planned_steps=planned_steps
                 )
+
+        # Stream ordinary conversational answers through LM Studio's existing
+        # OpenAI-compatible streaming endpoint. Explicit desktop actions above
+        # continue through the permission-aware tool/planner path unchanged.
+        if on_delta is not None and self._is_streamable_conversation(request_lower):
+            streamed_parts: list[str] = []
+            async for delta in self.runtime.stream_chat(messages):
+                if not delta:
+                    continue
+                streamed_parts.append(delta)
+                on_delta(delta)
+            streamed_answer = "".join(streamed_parts).strip()
+            if streamed_answer:
+                return streamed_answer
+            raise RuntimeError("LM Studio completed a streaming response without any text.")
 
         max_rounds = max(1, int(getattr(self.automation_config, "max_tool_calls", 5) or 5))
         self.current_tool_call_count = 0
@@ -434,6 +449,18 @@ Only call tools when the user explicitly requests a computer action. For normal 
             re.search(r"\b(?:folder|subfolders?|directory|file)\b", normalized)
             or re.search(r"\b[\w.-]+\.[a-z0-9]{1,8}\b", normalized)
         )
+
+    def _is_streamable_conversation(self, request: str) -> bool:
+        """Keep tool execution separate; stream common informational/chat turns."""
+        normalized = " ".join((request or "").casefold().strip().split())
+        if normalized.startswith("please "):
+            normalized = normalized[7:]
+        return normalized.startswith((
+            "what ", "why ", "how ", "who ", "when ", "where ",
+            "explain ", "please explain ", "tell me ", "compare ",
+            "describe ", "summarize ", "hi", "hello", "hey alice",
+            "can you explain ", "could you explain ",
+        ))
 
     def _is_deterministic_action_request(self, request: str) -> bool:
         """Return True for explicit local actions with reliable deterministic plans."""
