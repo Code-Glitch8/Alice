@@ -297,11 +297,12 @@ class VoicePipeline:
                 if not speech_chunks:
                     logger.info("Silero VAD found no speech in the recording")
                     return ""
-                transcripts = [
-                    self._transcribe_chunk(model, chunk, use_builtin_vad=False)
-                    for chunk in speech_chunks
-                    if chunk.size >= int(self.SAMPLE_RATE * 0.25)
-                ]
+                with self._transcribe_lock:
+                    transcripts = [
+                        self._transcribe_chunk(model, chunk, use_builtin_vad=False)
+                        for chunk in speech_chunks
+                        if chunk.size >= int(self.SAMPLE_RATE * 0.25)
+                    ]
                 transcript = " ".join(part for part in transcripts if part).strip()
                 logger.info(
                     "Speech recognition completed with Silero VAD (%d chunks, %d characters)",
@@ -318,7 +319,8 @@ class VoicePipeline:
                 )
                 self.last_error = f"Silero VAD unavailable; using Whisper VAD: {exc}"
 
-        transcript = self._transcribe_chunk(model, audio, use_builtin_vad=True)
+        with self._transcribe_lock:
+            transcript = self._transcribe_chunk(model, audio, use_builtin_vad=True)
         logger.info("Speech recognition completed (%d characters)", len(transcript))
         return transcript
 
