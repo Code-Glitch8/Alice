@@ -64,7 +64,7 @@ def test_create_folder_tool_creates_and_verifies_within_allowed_root(monkeypatch
         )
     )
     monkeypatch.setattr(config_module.Config, "load", classmethod(lambda cls: config))
-    monkeypatch.setattr(config_module, "get_windows_known_folder", lambda name: desktop)
+    monkeypatch.setattr(tools_module, "get_windows_known_folder", lambda name: desktop)
     result = create_default_tools().get("create_folder").execute(path="Desktop/ALICE_Test_Folder")
     target = desktop / "ALICE_Test_Folder"
     assert result["status"] == "success"
