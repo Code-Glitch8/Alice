@@ -5,6 +5,7 @@ from alice.tools.tools import Tool
 from alice.computer.archive_manager import ArchiveManager, ArchiveError
 from alice.core.config import Config
 from alice.core.access_manager import ComputerAccessManager
+import zipfile
 
 
 class ArchiveFilesTool(Tool):
@@ -63,7 +64,7 @@ class ArchiveFilesTool(Tool):
             return {"status": "success", "action": "archive_files", "operation": operation,
                     "message": f"ZIP {operation} completed.", "result": result,
                     "verification": {"completed": True}}
-        except (ArchiveError, OSError, zipfile.BadZipFile if False else ArchiveError) as exc:
+        except (ArchiveError, OSError, zipfile.BadZipFile) as exc:
             return {"status": "error", "action": "archive_files", "error": str(exc),
                     "verification": {"completed": False}}
         except Exception as exc:
