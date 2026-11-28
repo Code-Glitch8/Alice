@@ -153,6 +153,37 @@ Only call tools when the user explicitly requests a computer action. For normal 
         # This can trigger orb state change, dashboard notification, etc.
         # Frontend components can also subscribe to this event
 
+    async def correct_voice_transcript(self, transcript: str) -> str:
+        """Use the local model as a conservative ASR correction pass, never as an action executor."""
+        original = str(transcript or "").strip()
+        if not original:
+            return original
+        from alice.voice.transcript_corrector import correct_voice_transcript
+        deterministic = correct_voice_transcript(original)
+        prompt = (
+            "Correct this speech-recognition transcript. Fix likely ASR spelling, homophone, "
+            "spacing, and proper-name errors using the sentence context. This is transcription "
+            "cleanup only: do not answer the request, execute it, add details, or paraphrase. "
+            "Preserve all names, paths, numbers, and intent. If uncertain, return the original. "
+            "Return only one corrected line, with no explanation.\n\n"
+            f"Original transcript: {deterministic}"
+        )
+        try:
+            result = await self.runtime.chat([
+                {"role": "system", "content": "You are a conservative speech transcript correction engine."},
+                {"role": "user", "content": prompt},
+            ], tools=None)
+            if isinstance(result, dict):
+                result = result.get("content") or result.get("text") or ""
+            candidate = str(result or "").strip().strip('"').strip("'")
+            if (not candidate or "\n" in candidate or len(candidate) > max(160, len(deterministic) * 2)
+                    or len(candidate) < max(1, len(deterministic) // 3)):
+                return deterministic
+            return candidate
+        except Exception:
+            logger.debug("Local transcript correction unavailable; using conservative fallback", exc_info=True)
+            return deterministic
+
     async def ask(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         """Send one prompt to the configured local model."""
         if not self.initialized and not await self.initialize():
