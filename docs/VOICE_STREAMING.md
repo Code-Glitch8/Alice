@@ -22,6 +22,7 @@ Default remains Faster-Whisper small on CPU INT8. This preserves VRAM for LM Stu
 Alternative options to evaluate later:
 
 - sherpa-onnx streaming Zipformer: true incremental online ASR with partial hypotheses. Better architectural fit for low-latency captions, but model/language selection and packaging need evaluation for English/Hindi/code-switching.
+- Qwen3-ASR 0.6B: a particularly interesting next candidate because the Qwen team documents unified offline/streaming inference and Hindi among its supported languages. It may offer a better English/Hindi/code-switching fit than older small streaming Zipformer examples, but the PyTorch/Transformers runtime, model size, CPU latency, and Windows packaging must be benchmarked before adoption.
 - NVIDIA Parakeet multilingual: potentially strong recognition and includes Hindi among its documented languages, but its larger model/runtime footprint is a less convenient fit for this machine and for keeping the local chat model responsive.
 - whisper.cpp: efficient quantized Whisper inference, particularly attractive on CPU, but adds a different native runtime/integration and does not make Whisper itself a true streaming model.
 - Cloud real-time speech models: can provide more natural audio-native turn taking, but add network dependence, usage costs, and audio sent to a provider; not the default for ALICE's local-first design.
