@@ -267,7 +267,19 @@ class ModelLifecycle:
             for hook in (self.stop_listening, self.stop_speaking, self.cancel_active_request):
                 if hook:
                     try:
-                        hook()
+                        result = hook()
+                        if hook is self.cancel_active_request and result is False:
+                            self._set(
+                                PowerState.ERROR,
+                                "The active request did not finish in time; model was left loaded safely.",
+                            )
+                            return False
                     except Exception:
                         logger.exception("Shutdown hook failed")
+                        if hook is self.cancel_active_request:
+                            self._set(
+                                PowerState.ERROR,
+                                "Could not confirm the active request had stopped; model was left loaded safely.",
+                            )
+                            return False
             return self.eject(explicit=explicit_eject)
