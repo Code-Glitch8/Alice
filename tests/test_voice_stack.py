@@ -19,6 +19,17 @@ def test_voice_defaults_use_kokoro_and_silero_vad():
     assert voice.stt_model == "small"
 
 
+def test_live_transcription_callback_can_be_registered(tmp_path):
+    from alice.voice.pipeline import VoicePipeline
+    config = SimpleNamespace(data_dir=str(tmp_path), voice=VoiceConfig())
+    pipeline = VoicePipeline(config)
+    received = []
+    pipeline.set_partial_transcript_callback(received.append)
+    assert pipeline._partial_callback is received.append or callable(pipeline._partial_callback)
+    pipeline.set_interrupt_callback(lambda: received.append("interrupted"))
+    assert callable(pipeline._interrupt_callback)
+
+
 def test_silero_vad_returns_no_segments_for_silence():
     probs = [0.02] * 40
     assert SileroVAD._segments_from_probabilities(probs, 40 * 512) == []
