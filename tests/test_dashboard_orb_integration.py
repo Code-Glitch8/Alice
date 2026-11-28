@@ -224,6 +224,25 @@ def test_voice_shutdown_phrase_unloads_and_is_not_sent_as_chat(env):
     assert worker.runtime.runtime.model_loaded is False
 
 
+def test_power_off_during_model_load_is_queued_and_ejects(env):
+    import time
+    adapter = FakeAdapter()
+    original_load = adapter.load_model
+
+    def slow_load(name):
+        time.sleep(0.35)
+        return original_load(name)
+
+    adapter.load_model = slow_load
+    dash, _, _ = env(adapter)
+    dash.ui_controller.start_alice()
+    assert wait(lambda: dash.ui_controller.current_state() in (OrbState.STARTING, OrbState.LOADING_MODEL))
+    dash.ui_controller.power_off(explicit_eject=True)
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.OFF)
+    assert adapter.loaded is False
+    assert adapter.unload_calls == 1
+
+
 def test_voice_shutdown_ejects_model_even_if_preloaded_externally(env):
     adapter = FakeAdapter(loaded=True)
     dash, _, _ = env(adapter)
