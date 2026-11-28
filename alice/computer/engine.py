@@ -429,8 +429,12 @@ class ComputerEngine:
                 # Handle MMC snap-ins
                 process = subprocess.Popen(["mmc", command], shell=False)
             elif cmd_type == "explorer":
-                # Handle File Explorer - use direct shell execution
-                process = subprocess.Popen(command, shell=True)
+                # Pass the folder as a distinct argument. Never route a user-
+                # supplied path through cmd.exe / shell=True.
+                explorer_args = ["explorer.exe"]
+                if target_path:
+                    explorer_args.append(str(target_path))
+                process = subprocess.Popen(explorer_args, shell=False)
             else:
                 # Regular executable
                 # For UWP apps like Notepad, use start command to launch properly
