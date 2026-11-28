@@ -166,6 +166,17 @@ def test_restart_after_shutdown_loads_again():
     assert lc.state == PowerState.READY
 
 
+def test_power_off_aborts_eject_if_active_request_did_not_finish():
+    adapter = FakeAdapter()
+    lc, _ = make(adapter)
+    lc.start()
+    lc.cancel_active_request = lambda: False
+    assert lc.power_off(explicit_eject=True) is False
+    assert adapter.unload_calls == 0
+    assert adapter.loaded is True
+    assert lc.state == PowerState.ERROR
+
+
 def test_power_off_runs_stop_hooks_and_nothing_else():
     calls = []
     adapter = FakeAdapter()
