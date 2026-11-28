@@ -311,7 +311,8 @@ class VoicePipeline:
                     len(speech_chunks),
                     len(transcript),
                 )
-                return transcript
+                from alice.voice.transcript_corrector import correct_voice_transcript
+                return correct_voice_transcript(transcript)
             except Exception as exc:
                 # VAD is optional at runtime: an unavailable download or ONNX
                 # runtime falls back to Faster-Whisper's built-in VAD.
@@ -324,7 +325,8 @@ class VoicePipeline:
         with self._transcribe_lock:
             transcript = self._transcribe_chunk(model, audio, use_builtin_vad=True)
         logger.info("Speech recognition completed (%d characters)", len(transcript))
-        return transcript
+        from alice.voice.transcript_corrector import correct_voice_transcript
+        return correct_voice_transcript(transcript)
 
     def speak(self, text: str) -> None:
         """Speak locally with Kokoro; fall back to Piper, then Windows SAPI."""
