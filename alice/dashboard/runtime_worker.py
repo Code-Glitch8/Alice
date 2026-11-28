@@ -32,6 +32,7 @@ class RuntimeWorker(QThread):
         self.runtime: AliceApplication | None = None
         self.history: list[dict[str, str]] = []
         self._stopping = False
+        self._active_future = None
         self.wake_detector = None
         self.wake_word_enabled = bool(
             getattr(config.voice, "wake_word_enabled", False)
@@ -90,7 +91,7 @@ class RuntimeWorker(QThread):
         if not text or not self.loop or not self.loop.is_running() or self._stopping:
             self.error.emit("ALICE is still starting or is shutting down. Please try again.")
             return
-        asyncio.run_coroutine_threadsafe(self._send_message(text), self.loop)
+        self._active_future = asyncio.run_coroutine_threadsafe(self._send_message(text), self.loop)
 
     async def _send_message(self, message: str) -> None:
         if self.runtime is None:
@@ -120,10 +121,22 @@ class RuntimeWorker(QThread):
             self.history.append({"role": "assistant", "content": answer})
             self.response.emit(answer)
             self.state_changed.emit("Connected")
+        except asyncio.CancelledError:
+            if self.history and self.history[-1].get("role") == "user":
+                self.history.pop()
+            self.state_changed.emit("Connected")
+            return
         except Exception as exc:
-            self.history.pop()
+            if self.history and self.history[-1].get("role") == "user":
+                self.history.pop()
             self.error.emit(str(exc))
             self.state_changed.emit("Error")
+
+    def cancel_current_response(self) -> None:
+        """Cancel ALICE's active response task without stopping the app runtime."""
+        future = self._active_future
+        if future is not None and not future.done():
+            future.cancel()
 
     def _on_wake_word_detected(self) -> None:
         self.hotkey_activated.emit()
