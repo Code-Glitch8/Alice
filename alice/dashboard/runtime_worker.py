@@ -152,6 +152,18 @@ class RuntimeWorker(QThread):
             await self.wake_detector.stop_async()
         self.wake_word_paused.emit()
 
+    def suspend_wake_word(self) -> None:
+        """Pause the wake-word input stream during TTS without starting recording."""
+        if self.loop and self.loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._suspend_wake_word(), self.loop)
+
+    async def _suspend_wake_word(self) -> None:
+        if self.wake_detector is not None and self.wake_detector.listening:
+            try:
+                await self.wake_detector.stop_async()
+            except Exception as exc:
+                self.error.emit(f"Wake-word monitor could not pause for speech: {exc}")
+
     def resume_wake_word(self) -> None:
         if not self.wake_word_enabled or self._stopping:
             return
