@@ -53,7 +53,7 @@ class VoicePipeline:
         """Set a callback fired when speech interrupts ALICE's playback."""
         self._interrupt_callback = callback
 
-    def _partial_transcription_loop(self) -> None:
+    def _partial_transcription_loop(self, stop_event=None) -> None:
         """Refresh a rolling-window Whisper hypothesis while the mic is open.
 
         Whisper is not intrinsically streaming; this intentionally produces
@@ -61,7 +61,8 @@ class VoicePipeline:
         The final full-utterance transcript remains authoritative.
         """
         last_signature = None
-        while not self._partial_stop.wait(1.1):
+        stop_event = stop_event or self._partial_stop
+        while not stop_event.wait(1.1):
             try:
                 with self._audio_lock:
                     frames = list(self._frames)
@@ -205,6 +206,7 @@ class VoicePipeline:
             self._partial_stop = threading.Event()
             self._partial_thread = threading.Thread(
                 target=self._partial_transcription_loop,
+                args=(self._partial_stop,),
                 name="ALICE-LiveTranscription", daemon=True,
             )
             self._partial_thread.start()
