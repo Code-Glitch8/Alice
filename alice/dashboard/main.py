@@ -750,6 +750,8 @@ class Dashboard(QMainWindow):
 
     def _speak_async(self, text: str, name: str = "ALICE-Speech") -> None:
         """Speak on a worker thread through the existing pipeline; report real start/end."""
+        if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
+            self._cancel_streamed_speech()
         self.speaking_changed.emit(True)
 
         def run() -> None:
@@ -906,6 +908,8 @@ class Dashboard(QMainWindow):
             self._stream_tts_queue.put(None)
         self._stream_tts_active = False
         self._stream_tts_buffer = ""
+        if self.voice_pipeline.speaking:
+            self.voice_pipeline.stop_speaking()
 
     def _on_response_delta(self, delta: str) -> None:
         """Render streamed answer tokens in a single live-updating chat bubble."""
