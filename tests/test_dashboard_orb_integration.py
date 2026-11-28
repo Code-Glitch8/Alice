@@ -62,6 +62,8 @@ class FakePipeline:
         self.speech_stops = 0
         self.text = "hello alice"
 
+    def set_partial_transcript_callback(self, callback): self.partial_callback = callback
+    def set_interrupt_callback(self, callback): self.interrupt_callback = callback
     def start_listening(self): self.starts += 1; self.listening = True; return True
     def stop_listening(self): self.stops += 1; self.listening = False; return True
     def recognize(self): return self.text
