@@ -10,6 +10,8 @@ were added.
 from __future__ import annotations
 
 import logging
+import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -120,6 +122,11 @@ class Dashboard(QMainWindow):
         self.voice_pipeline.set_interrupt_callback(self.voice_interrupted.emit)
         self._streaming_bubble = None
         self._streaming_answer = ""
+        self._stream_tts_queue = None
+        self._stream_tts_cancel = None
+        self._stream_tts_thread = None
+        self._stream_tts_buffer = ""
+        self._stream_tts_active = False
         self._transcription_worker: TranscriptionWorker | None = None
         self._voice_recording = False
         self._really_exit = False
@@ -820,6 +827,7 @@ class Dashboard(QMainWindow):
 
     def _on_voice_interrupted(self) -> None:
         """Reflect automatic barge-in after the audio pipeline opens the mic."""
+        self._cancel_streamed_speech()
         if not self.voice_gate():
             self.voice_pipeline.stop_listening()
             return
@@ -828,6 +836,71 @@ class Dashboard(QMainWindow):
         self.composer.set_recording(True, "Listening — you interrupted ALICE. Click stop to send.")
         self.status_label.setText("Listening…")
         self._update_mic_chip()
+
+    def _start_streamed_speech(self) -> None:
+        if self._stream_tts_active:
+            return
+        self._stream_tts_queue = queue.Queue()
+        self._stream_tts_cancel = threading.Event()
+        self._stream_tts_buffer = ""
+        self._stream_tts_active = True
+        self.speaking_changed.emit(True)
+
+        def run() -> None:
+            try:
+                while not self._stream_tts_cancel.is_set():
+                    try:
+                        chunk = self._stream_tts_queue.get(timeout=0.2)
+                    except queue.Empty:
+                        continue
+                    if chunk is None:
+                        break
+                    if not self._stream_tts_cancel.is_set():
+                        self.voice_pipeline.speak(chunk)
+            finally:
+                self._speech_done.emit()
+
+        self._stream_tts_thread = threading.Thread(
+            target=run, name="ALICE-StreamingSpeech", daemon=True
+        )
+        self._stream_tts_thread.start()
+
+    def _queue_streamed_speech_delta(self, delta: str) -> None:
+        if not self.speak_replies.isChecked():
+            return
+        self._start_streamed_speech()
+        self._stream_tts_buffer += delta
+        parts = re.split(r"(?<=[.!?])\\s+", self._stream_tts_buffer)
+        if len(parts) > 1:
+            for sentence in parts[:-1]:
+                sentence = sentence.strip()
+                if sentence and self._stream_tts_queue is not None:
+                    self._stream_tts_queue.put(sentence)
+            self._stream_tts_buffer = parts[-1]
+
+    def _finish_streamed_speech(self) -> None:
+        if not self._stream_tts_active:
+            return
+        remainder = self._stream_tts_buffer.strip()
+        if remainder and self._stream_tts_queue is not None:
+            self._stream_tts_queue.put(remainder)
+        if self._stream_tts_queue is not None:
+            self._stream_tts_queue.put(None)
+        self._stream_tts_active = False
+        self._stream_tts_buffer = ""
+
+    def _cancel_streamed_speech(self) -> None:
+        if self._stream_tts_cancel is not None:
+            self._stream_tts_cancel.set()
+        if self._stream_tts_queue is not None:
+            try:
+                while True:
+                    self._stream_tts_queue.get_nowait()
+            except queue.Empty:
+                pass
+            self._stream_tts_queue.put(None)
+        self._stream_tts_active = False
+        self._stream_tts_buffer = ""
 
     def _on_response_delta(self, delta: str) -> None:
         """Render streamed answer tokens in a single live-updating chat bubble."""
@@ -839,6 +912,7 @@ class Dashboard(QMainWindow):
         self._streaming_answer += delta
         self._streaming_bubble.view.setMarkdown(self._streaming_answer)
         self._streaming_bubble._fit()
+        self._queue_streamed_speech_delta(delta)
 
     def _on_response(self, answer: str) -> None:
         if self._streaming_bubble is not None:
@@ -848,13 +922,15 @@ class Dashboard(QMainWindow):
             self._streaming_answer = ""
         else:
             self._append_chat("alice", answer)
+        self._finish_streamed_speech()
         self.send_button.setEnabled(True)
         self.composer.set_status("")
         self.status_label.setText("Connected")
-        if self.speak_replies.isChecked():
+        if self.speak_replies.isChecked() and not self._stream_tts_thread:
             self._speak_async(answer)
 
     def _on_runtime_error(self, message: str) -> None:
+        self._cancel_streamed_speech()
         if self._streaming_bubble is not None:
             self._streaming_bubble.view.setMarkdown(self._streaming_answer or "Response interrupted.")
             self._streaming_bubble._fit()
