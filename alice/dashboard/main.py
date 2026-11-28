@@ -828,6 +828,8 @@ class Dashboard(QMainWindow):
     def _on_voice_interrupted(self) -> None:
         """Reflect automatic barge-in after the audio pipeline opens the mic."""
         self._cancel_streamed_speech()
+        if self.runtime_worker and hasattr(self.runtime_worker, "cancel_current_response"):
+            self.runtime_worker.cancel_current_response()
         if not self.voice_gate():
             self.voice_pipeline.stop_listening()
             return
@@ -840,6 +842,9 @@ class Dashboard(QMainWindow):
     def _start_streamed_speech(self) -> None:
         if self._stream_tts_active:
             return
+        if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
+            self._cancel_streamed_speech()
+            self.voice_pipeline.stop_speaking()
         self._stream_tts_queue = queue.Queue()
         self._stream_tts_cancel = threading.Event()
         self._stream_tts_buffer = ""
@@ -870,7 +875,7 @@ class Dashboard(QMainWindow):
             return
         self._start_streamed_speech()
         self._stream_tts_buffer += delta
-        parts = re.split(r"(?<=[.!?])\\s+", self._stream_tts_buffer)
+        parts = re.split(r"(?<=[.!?])\s+", self._stream_tts_buffer)
         if len(parts) > 1:
             for sentence in parts[:-1]:
                 sentence = sentence.strip()
@@ -915,6 +920,7 @@ class Dashboard(QMainWindow):
         self._queue_streamed_speech_delta(delta)
 
     def _on_response(self, answer: str) -> None:
+        had_streamed_speech = self._stream_tts_active
         if self._streaming_bubble is not None:
             self._streaming_bubble.view.setMarkdown(answer)
             self._streaming_bubble._fit()
@@ -926,7 +932,7 @@ class Dashboard(QMainWindow):
         self.send_button.setEnabled(True)
         self.composer.set_status("")
         self.status_label.setText("Connected")
-        if self.speak_replies.isChecked() and not self._stream_tts_thread:
+        if self.speak_replies.isChecked() and not had_streamed_speech:
             self._speak_async(answer)
 
     def _on_runtime_error(self, message: str) -> None:
