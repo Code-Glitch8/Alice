@@ -18,6 +18,7 @@ class RuntimeWorker(QThread):
 
     ready = Signal(bool, str)
     response = Signal(str)
+    response_delta = Signal(str)
     error = Signal(str)
     state_changed = Signal(str)
     hotkey_activated = Signal()
@@ -112,7 +113,7 @@ class RuntimeWorker(QThread):
                 raise RuntimeError(
                     self.runtime.ai_adapter.last_error or "Could not load the configured model."
                 )
-            answer = await self.runtime.chat_with_tools(self.history)
+            answer = await self.runtime.chat_with_tools(self.history, on_delta=self.response_delta.emit)
             answer = (answer or "").strip()
             if not answer:
                 answer = "The model returned an empty response. Please try again."
