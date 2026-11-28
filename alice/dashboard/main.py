@@ -103,6 +103,8 @@ class Dashboard(QMainWindow):
     voice_recording_changed = Signal(bool)
     transcribing_changed = Signal(bool)
     speaking_changed = Signal(bool)
+    partial_transcript = Signal(str)
+    voice_interrupted = Signal()
     shutdown_command = Signal(bool)     # True = explicit model eject requested
     power_action = Signal(str)          # dashboard power buttons -> UIController.handle_action
     _speech_done = Signal()
@@ -114,6 +116,10 @@ class Dashboard(QMainWindow):
         self.orb = orb                      # legacy Orb state object (kept for compatibility)
         self.runtime_worker = runtime_worker
         self.voice_pipeline = VoicePipeline(config)   # the ONE pipeline; the Orb reuses it
+        self.voice_pipeline.set_partial_transcript_callback(self.partial_transcript.emit)
+        self.voice_pipeline.set_interrupt_callback(self.voice_interrupted.emit)
+        self._streaming_bubble = None
+        self._streaming_answer = ""
         self._transcription_worker: TranscriptionWorker | None = None
         self._voice_recording = False
         self._really_exit = False
@@ -777,6 +783,9 @@ class Dashboard(QMainWindow):
             return
         self.runtime_worker.ready.connect(self._on_runtime_ready)
         self.runtime_worker.response.connect(self._on_response)
+        self.runtime_worker.response_delta.connect(self._on_response_delta)
+        self.partial_transcript.connect(self._on_partial_transcript)
+        self.voice_interrupted.connect(self._on_voice_interrupted)
         self.runtime_worker.error.connect(self._on_runtime_error)
         self.runtime_worker.state_changed.connect(self.status_label.setText)
         self.runtime_worker.confirmation_requested.connect(self._show_confirmation)
@@ -804,8 +813,41 @@ class Dashboard(QMainWindow):
         self.composer.set_status("ALICE is working on it…")
         self.runtime_worker.send_message(message)
 
+    def _on_partial_transcript(self, text: str) -> None:
+        """Show revisable Whisper hypotheses while the microphone is active."""
+        if self._voice_recording and text.strip():
+            self.chat_input.setPlainText(text.strip())
+
+    def _on_voice_interrupted(self) -> None:
+        """Reflect automatic barge-in after the audio pipeline opens the mic."""
+        if not self.voice_gate():
+            self.voice_pipeline.stop_listening()
+            return
+        self._voice_recording = True
+        self.voice_recording_changed.emit(True)
+        self.composer.set_recording(True, "Listening — you interrupted ALICE. Click stop to send.")
+        self.status_label.setText("Listening…")
+        self._update_mic_chip()
+
+    def _on_response_delta(self, delta: str) -> None:
+        """Render streamed answer tokens in a single live-updating chat bubble."""
+        if not delta:
+            return
+        if self._streaming_bubble is None:
+            self._streaming_answer = ""
+            self._streaming_bubble = self.chat_view.add_message("alice", "")
+        self._streaming_answer += delta
+        self._streaming_bubble.view.setMarkdown(self._streaming_answer)
+        self._streaming_bubble._fit()
+
     def _on_response(self, answer: str) -> None:
-        self._append_chat("alice", answer)
+        if self._streaming_bubble is not None:
+            self._streaming_bubble.view.setMarkdown(answer)
+            self._streaming_bubble._fit()
+            self._streaming_bubble = None
+            self._streaming_answer = ""
+        else:
+            self._append_chat("alice", answer)
         self.send_button.setEnabled(True)
         self.composer.set_status("")
         self.status_label.setText("Connected")
