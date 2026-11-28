@@ -160,8 +160,10 @@ class UIController(QObject):
                 logger.exception("Could not stop wake-word detector")
 
     def shutdown_by_voice(self, eject: bool) -> None:
-        """Voice command recognised: affects ALICE only, never Windows."""
-        self.power_off(explicit_eject=bool(eject))
+        """Voice shutdown always ejects the active model; it never affects Windows."""
+        # "Turn off", "cut it", and "shut down" are explicit user power-off
+        # commands too. Unload even if the model was loaded externally.
+        self.power_off(explicit_eject=True)
 
     def handle_action(self, action: str) -> None:
         d = self.dashboard
@@ -174,7 +176,7 @@ class UIController(QObject):
         elif action == "unload_model":
             self.unload_model(explicit=True)
         elif action == "power_off":
-            self.power_off(False)
+            self.power_off(explicit_eject=True)
         elif action == "open_settings":
             d.show_dashboard(); d.show_page("settings")
         elif action == "open_dashboard":
