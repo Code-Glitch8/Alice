@@ -15,6 +15,15 @@ def _planner():
     return TaskPlanner(tool_registry=create_default_tools())
 
 
+def test_streamable_conversation_classifier_excludes_desktop_actions():
+    from alice.core.application import AliceApplication
+    app = AliceApplication.__new__(AliceApplication)
+    assert app._is_streamable_conversation("how does speech recognition work?")
+    assert app._is_streamable_conversation("explain faster whisper")
+    assert not app._is_streamable_conversation("open chrome")
+    assert not app._is_streamable_conversation("create a folder named demo")
+
+
 def test_open_youtube_is_routed_to_browser():
     steps = _planner().plan("open youtube")
 
