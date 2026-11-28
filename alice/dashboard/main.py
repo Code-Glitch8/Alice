@@ -855,6 +855,11 @@ class Dashboard(QMainWindow):
             self._speak_async(answer)
 
     def _on_runtime_error(self, message: str) -> None:
+        if self._streaming_bubble is not None:
+            self._streaming_bubble.view.setMarkdown(self._streaming_answer or "Response interrupted.")
+            self._streaming_bubble._fit()
+            self._streaming_bubble = None
+            self._streaming_answer = ""
         self._append_chat("error", message)
         self.send_button.setEnabled(True)
         self.composer.set_status("")
