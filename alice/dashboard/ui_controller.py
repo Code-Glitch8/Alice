@@ -99,7 +99,20 @@ class UIController(QObject):
             logger.exception("stop_listening failed during shutdown")
 
     def _run_bg(self, name: str, fn) -> None:
-        if self._busy_thread is not None and self._busy_thread.is_alive():
+        current = self._busy_thread
+        if current is not None and current.is_alive():
+            if name in ("poweroff", "unload"):
+                # Do not drop a shutdown/eject requested while a model is loading.
+                # Queue it behind the current lifecycle operation without blocking Qt.
+                def run_after_current():
+                    current.join()
+                    fn()
+                queued = threading.Thread(
+                    target=run_after_current, name=f"ALICE-{name}-queued", daemon=True
+                )
+                self._busy_thread = queued
+                queued.start()
+                return
             logger.info("Ignoring %s: a power operation is already running", name)
             return
         self._busy_thread = threading.Thread(target=fn, name=f"ALICE-{name}", daemon=True)
