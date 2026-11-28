@@ -750,14 +750,13 @@ class Dashboard(QMainWindow):
 
     def _speak_async(self, text: str, name: str = "ALICE-Speech") -> None:
         """Speak on a worker thread through the existing pipeline; report real start/end."""
-        if self.runtime_worker and hasattr(self.runtime_worker, "suspend_wake_word"):
-            self.runtime_worker.suspend_wake_word()
         if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
             self._cancel_streamed_speech()
         self.speaking_changed.emit(True)
 
         def run() -> None:
             try:
+                self._suspend_wake_word_for_speech()
                 self.voice_pipeline.speak(text)
             finally:
                 self._speech_done.emit()
@@ -848,14 +847,22 @@ class Dashboard(QMainWindow):
         if self.runtime_worker and self.voice_gate() and not self._voice_recording:
             self.runtime_worker.resume_wake_word()
 
+    def _suspend_wake_word_for_speech(self) -> None:
+        if not self.runtime_worker or not hasattr(self.runtime_worker, "suspend_wake_word"):
+            return
+        try:
+            future = self.runtime_worker.suspend_wake_word()
+            if future is not None:
+                future.result(timeout=18)
+        except Exception:
+            logger.warning("Could not fully pause wake-word capture before TTS", exc_info=True)
+
     def _start_streamed_speech(self) -> None:
         if self._stream_tts_active:
             return
         if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
             self._cancel_streamed_speech()
             self.voice_pipeline.stop_speaking()
-        if self.runtime_worker and hasattr(self.runtime_worker, "suspend_wake_word"):
-            self.runtime_worker.suspend_wake_word()
         self._stream_tts_queue = queue.Queue()
         self._stream_tts_cancel = threading.Event()
         self._stream_tts_buffer = ""
@@ -864,6 +871,7 @@ class Dashboard(QMainWindow):
 
         def run() -> None:
             try:
+                self._suspend_wake_word_for_speech()
                 while not self._stream_tts_cancel.is_set():
                     try:
                         chunk = self._stream_tts_queue.get(timeout=0.2)
