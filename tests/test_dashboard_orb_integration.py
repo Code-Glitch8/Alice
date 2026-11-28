@@ -20,6 +20,7 @@ from tests.test_model_lifecycle import FakeAdapter
 class FakeWorker(QObject):
     ready = Signal(bool, str)
     response = Signal(str)
+    response_delta = Signal(str)
     error = Signal(str)
     state_changed = Signal(str)
     hotkey_activated = Signal()
