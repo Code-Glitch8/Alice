@@ -508,7 +508,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
         return normalized.startswith((
             "open ", "launch ", "start ", "create ", "make ",
             "close ", "quit ", "exit ", "move ", "rename ",
-            "delete ", "remove ",
+            "delete ", "remove ", "zip ", "unzip ", "extract ", "compress ", "archive ",
         ))
 
     def _terminal_action_reply(
@@ -528,7 +528,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
             "move_file", "delete_file", "delete_folder", "type_text",
             "keyboard_shortcut", "mouse_move", "mouse_click", "mouse_scroll",
             "select_text", "copy_paste", "set_clipboard", "close_all_apps",
-            "emergency_stop", "search_files",
+            "emergency_stop", "search_files", "archive_files",
         }
         names = [
             ((call.get("function") or {}).get("name") or "")
