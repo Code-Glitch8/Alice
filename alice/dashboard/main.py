@@ -579,16 +579,18 @@ class Dashboard(QMainWindow):
         self.orb_overlay.hidden.connect(self.ui_controller.on_orb_hidden)
 
     def start_orb_if_enabled(self) -> None:
-        """Show the Orb at launch if enabled. It starts OFF; loading is an explicit user action."""
+        """Launch the Orb at startup and load the model only when that Orb launches."""
         if self.orb_prefs.enabled and self.orb_prefs.start_with_alice:
             self.orb_overlay.show_orb()
             self._sync_orb_button()
+            self.ui_controller.start_alice()
 
     def _toggle_orb_visibility(self) -> None:
         if self.orb_overlay.isVisible():
             self.orb_overlay.hide_orb()
         else:
             self.orb_overlay.show_orb()
+            self.ui_controller.start_alice()
         self._sync_orb_button()
 
     def _sync_orb_button(self) -> None:
@@ -598,6 +600,7 @@ class Dashboard(QMainWindow):
     def _on_orb_enabled_toggled(self, on: bool) -> None:
         if on:
             self.orb_overlay.show_orb()
+            self.ui_controller.start_alice()
         else:
             self.orb_overlay.hide_orb()
         self._sync_orb_button()
