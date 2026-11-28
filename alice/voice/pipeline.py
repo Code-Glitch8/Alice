@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -30,11 +31,139 @@ class VoicePipeline:
         self._audio_lock = threading.Lock()
         self._model = None
         self._model_lock = threading.Lock()
+        self._transcribe_lock = threading.Lock()
+        self._partial_callback = None
+        self._partial_stop = threading.Event()
+        self._partial_thread = None
+        self._interrupt_callback = None
+        self._interrupt_stream = None
+        self._interrupt_lock = threading.RLock()
+        self._interrupt_triggered = False
         self._vad = None
         self._vad_lock = threading.Lock()
         self._tts = None
         self._tts_lock = threading.Lock()
         self.last_error: Optional[str] = None
+
+    def set_partial_transcript_callback(self, callback) -> None:
+        """Set a callback receiving best-effort live transcript updates."""
+        self._partial_callback = callback
+
+    def set_interrupt_callback(self, callback) -> None:
+        """Set a callback fired when speech interrupts ALICE's playback."""
+        self._interrupt_callback = callback
+
+    def _partial_transcription_loop(self) -> None:
+        """Refresh a rolling-window Whisper hypothesis while the mic is open.
+
+        Whisper is not intrinsically streaming; this intentionally produces
+        revisable partial hypotheses from overlapping recent audio windows.
+        The final full-utterance transcript remains authoritative.
+        """
+        last_signature = None
+        while not self._partial_stop.wait(1.1):
+            try:
+                with self._audio_lock:
+                    frames = list(self._frames)
+                if not frames:
+                    continue
+                import numpy as np
+                audio = np.concatenate(frames, axis=0).reshape(-1).astype(np.float32, copy=False)
+                if audio.size < int(self.SAMPLE_RATE * 0.8):
+                    continue
+                # A rolling window bounds repeated inference cost and latency.
+                audio = audio[-int(self.SAMPLE_RATE * 7):]
+                signature = (audio.size, len(frames))
+                if signature == last_signature or float(np.max(np.abs(audio))) < 0.004:
+                    continue
+                last_signature = signature
+                with self._transcribe_lock:
+                    model = self._get_model()
+                    text = self._transcribe_chunk(model, audio, use_builtin_vad=False)
+                callback = self._partial_callback
+                if text and callback:
+                    callback(text)
+            except Exception as exc:
+                logger.debug("Live partial transcription skipped: %s", exc)
+
+    def _stop_interrupt_monitor(self) -> None:
+        with self._interrupt_lock:
+            stream, self._interrupt_stream = self._interrupt_stream, None
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def _start_interrupt_monitor(self) -> None:
+        """Listen for real user speech during TTS and trigger barge-in."""
+        if self._interrupt_stream is not None:
+            return
+        try:
+            import numpy as np
+            import sounddevice as sd
+            vad = self._get_vad()
+            session = vad._load()
+            state = np.zeros((2, 1, 128), dtype=np.float32)
+            context = np.zeros((1, vad.CONTEXT_SAMPLES), dtype=np.float32)
+            streak = {"count": 0}
+            threshold = float(getattr(self.config.voice, "vad_threshold", 0.5))
+            def callback(indata, frames, time_info, status):
+                if status or self._interrupt_triggered:
+                    return
+                current = np.asarray(indata, dtype=np.float32).reshape(-1)
+                if current.size != vad.WINDOW_SAMPLES:
+                    return
+                model_input = np.concatenate((context, current.reshape(1, -1)), axis=1)
+                try:
+                    outputs = session.run(None, {
+                        "input": model_input,
+                        "state": state,
+                        "sr": np.asarray(vad.SAMPLE_RATE, dtype=np.int64),
+                    })
+                    probability = float(np.asarray(outputs[0]).reshape(-1)[0])
+                    state[:] = np.asarray(outputs[1], dtype=np.float32)
+                    context[:] = model_input[:, -vad.CONTEXT_SAMPLES:]
+                    streak["count"] = streak["count"] + 1 if probability >= threshold else 0
+                    if streak["count"] >= 4:
+                        self._interrupt_triggered = True
+                        threading.Thread(
+                            target=self._handle_voice_interruption,
+                            name="ALICE-BargeIn", daemon=True,
+                        ).start()
+                except Exception:
+                    logger.debug("Barge-in VAD inference failed", exc_info=True)
+            stream = sd.InputStream(
+                device=self.config.voice.microphone_device,
+                samplerate=vad.SAMPLE_RATE,
+                channels=1,
+                dtype="float32",
+                blocksize=vad.WINDOW_SAMPLES,
+                callback=callback,
+            )
+            with self._interrupt_lock:
+                self._interrupt_triggered = False
+                self._interrupt_stream = stream
+            stream.start()
+        except Exception as exc:
+            logger.debug("Hands-free interruption monitor unavailable: %s", exc)
+            self._stop_interrupt_monitor()
+
+    def _handle_voice_interruption(self) -> None:
+        self._stop_interrupt_monitor()
+        self.stop_speaking()
+        try:
+            self.start_listening()
+            callback = self._interrupt_callback
+            if callback:
+                callback()
+        except Exception as exc:
+            self.last_error = str(exc)
+            logger.warning("Could not begin listening after interruption: %s", exc)
 
     def _audio_callback(self, indata, frames, time_info, status) -> None:
         if status:
@@ -48,6 +177,9 @@ class VoicePipeline:
             raise RuntimeError("Microphone is muted. Unmute it in ALICE Settings.")
         if self.listening:
             return True
+        if self.speaking:
+            self.stop_speaking()
+        self._stop_interrupt_monitor()
         try:
             import sounddevice as sd
         except ImportError as exc:
@@ -67,6 +199,15 @@ class VoicePipeline:
             self._stream.start()
             self.listening = True
             self.last_error = None
+            self._partial_stop.set()
+            if self._partial_thread and self._partial_thread.is_alive():
+                self._partial_thread.join(timeout=0.15)
+            self._partial_stop = threading.Event()
+            self._partial_thread = threading.Thread(
+                target=self._partial_transcription_loop,
+                name="ALICE-LiveTranscription", daemon=True,
+            )
+            self._partial_thread.start()
             logger.info("Microphone capture started")
             return True
         except Exception as exc:
@@ -79,6 +220,7 @@ class VoicePipeline:
         """Stop capture and retain the in-memory audio for transcription."""
         stream, self._stream = self._stream, None
         self.listening = False
+        self._partial_stop.set()
         if stream is not None:
             try:
                 stream.stop()
@@ -194,14 +336,17 @@ class VoicePipeline:
             from alice.voice.tts import LocalTTS
             if self._tts is None:
                 self._tts = LocalTTS(self.config)
+            self._start_interrupt_monitor()
             asyncio.run(self._tts.speak(text))
         except Exception as exc:
             self.last_error = str(exc)
             logger.exception("Text-to-speech failed")
         finally:
+            self._stop_interrupt_monitor()
             self.speaking = False
 
     def stop_speaking(self) -> None:
+        self._stop_interrupt_monitor()
         if self._tts is not None:
             self._tts.stop()
         self.speaking = False
