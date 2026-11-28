@@ -455,10 +455,12 @@ Only call tools when the user explicitly requests a computer action. For normal 
         normalized = " ".join((request or "").casefold().strip().split())
         if normalized.startswith("please "):
             normalized = normalized[7:]
+        if normalized in {"hi", "hello", "hey", "hey alice", "good morning", "good afternoon", "good evening"}:
+            return True
         return normalized.startswith((
             "what ", "why ", "how ", "who ", "when ", "where ",
-            "explain ", "please explain ", "tell me ", "compare ",
-            "describe ", "summarize ", "hi", "hello", "hey alice",
+            "explain ", "tell me ", "compare ",
+            "describe ", "summarize ",
             "can you explain ", "could you explain ",
         ))
 
