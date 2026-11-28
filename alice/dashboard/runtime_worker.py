@@ -18,6 +18,7 @@ class RuntimeWorker(QThread):
 
     ready = Signal(bool, str)
     response = Signal(str)
+    response_delta = Signal(str)
     error = Signal(str)
     state_changed = Signal(str)
     hotkey_activated = Signal()
@@ -31,6 +32,7 @@ class RuntimeWorker(QThread):
         self.runtime: AliceApplication | None = None
         self.history: list[dict[str, str]] = []
         self._stopping = False
+        self._active_future = None
         self.wake_detector = None
         self.wake_word_enabled = bool(
             getattr(config.voice, "wake_word_enabled", False)
@@ -85,18 +87,24 @@ class RuntimeWorker(QThread):
             self.state_changed.emit("Stopped")
 
     def send_message(self, message: str) -> None:
+        self._queue_message(message, correct_voice=False)
+
+    def send_voice_message(self, message: str) -> None:
+        """Correct a voice transcript locally before routing it to the assistant."""
+        self._queue_message(message, correct_voice=True)
+
+    def _queue_message(self, message: str, *, correct_voice: bool) -> None:
         text = message.strip()
         if not text or not self.loop or not self.loop.is_running() or self._stopping:
             self.error.emit("ALICE is still starting or is shutting down. Please try again.")
             return
-        asyncio.run_coroutine_threadsafe(self._send_message(text), self.loop)
+        self._active_future = asyncio.run_coroutine_threadsafe(self._send_message(text, correct_voice=correct_voice), self.loop)
 
-    async def _send_message(self, message: str) -> None:
+    async def _send_message(self, message: str, *, correct_voice: bool = False) -> None:
         if self.runtime is None:
             self.error.emit("The ALICE runtime did not initialize.")
             return
         self.state_changed.emit("Thinking")
-        self.history.append({"role": "user", "content": message})
         try:
             if not self.runtime.initialized:
                 # initialize() already starts the hotkey/orb services on first launch.
@@ -112,17 +120,36 @@ class RuntimeWorker(QThread):
                 raise RuntimeError(
                     self.runtime.ai_adapter.last_error or "Could not load the configured model."
                 )
-            answer = await self.runtime.chat_with_tools(self.history)
+            if correct_voice:
+                try:
+                    message = await self.runtime.correct_voice_transcript(message)
+                except Exception:
+                    # A correction failure must never block voice commands.
+                    pass
+            self.history.append({"role": "user", "content": message})
+            answer = await self.runtime.chat_with_tools(self.history, on_delta=self.response_delta.emit)
             answer = (answer or "").strip()
             if not answer:
                 answer = "The model returned an empty response. Please try again."
             self.history.append({"role": "assistant", "content": answer})
             self.response.emit(answer)
             self.state_changed.emit("Connected")
+        except asyncio.CancelledError:
+            if self.history and self.history[-1].get("role") == "user":
+                self.history.pop()
+            self.state_changed.emit("Connected")
+            return
         except Exception as exc:
-            self.history.pop()
+            if self.history and self.history[-1].get("role") == "user":
+                self.history.pop()
             self.error.emit(str(exc))
             self.state_changed.emit("Error")
+
+    def cancel_current_response(self) -> None:
+        """Cancel ALICE's active response task without stopping the app runtime."""
+        future = self._active_future
+        if future is not None and not future.done():
+            future.cancel()
 
     def _on_wake_word_detected(self) -> None:
         self.hotkey_activated.emit()
@@ -137,6 +164,19 @@ class RuntimeWorker(QThread):
         if self.wake_detector is not None:
             await self.wake_detector.stop_async()
         self.wake_word_paused.emit()
+
+    def suspend_wake_word(self):
+        """Pause wake-word capture and return a Future for worker-thread coordination."""
+        if self.loop and self.loop.is_running():
+            return asyncio.run_coroutine_threadsafe(self._suspend_wake_word(), self.loop)
+        return None
+
+    async def _suspend_wake_word(self) -> None:
+        if self.wake_detector is not None and self.wake_detector.listening:
+            try:
+                await self.wake_detector.stop_async()
+            except Exception as exc:
+                self.error.emit(f"Wake-word monitor could not pause for speech: {exc}")
 
     def resume_wake_word(self) -> None:
         if not self.wake_word_enabled or self._stopping:

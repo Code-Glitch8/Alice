@@ -49,6 +49,55 @@ def test_search_rejects_folder_outside_allowed_roots(tmp_path):
     assert FileOperations(config).search_files("secret", str(outside)) == []
 
 
+def test_create_folder_tool_creates_and_verifies_within_allowed_root(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from alice.core import config as config_module
+    from alice.tools import tools as tools_module
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    config = SimpleNamespace(
+        automation=SimpleNamespace(
+            allowed_locations=[str(tmp_path)],
+            search_all_drives=False,
+            allow_create_files_folders=True,
+        )
+    )
+    monkeypatch.setattr(config_module.Config, "load", classmethod(lambda cls: config))
+    monkeypatch.setattr(tools_module, "get_windows_known_folder", lambda name: desktop)
+    result = create_default_tools().get("create_folder").execute(path="Desktop/ALICE_Test_Folder")
+    target = desktop / "ALICE_Test_Folder"
+    assert result["status"] == "success"
+    assert result["verification"]["folder_exists"] is True
+    assert target.is_dir()
+
+
+def test_explorer_launch_does_not_use_shell_for_user_supplied_path(monkeypatch, tmp_path):
+    from alice.computer.engine import ComputerEngine
+    import alice.computer.engine as engine_module
+
+    folder = tmp_path / "safe folder"
+    calls = []
+    class FakeProcess:
+        pid = 12345
+        returncode = 0
+        def poll(self): return None
+    class FakePsProcess:
+        def name(self): return "explorer.exe"
+    monkeypatch.setattr(engine_module.subprocess, "Popen", lambda *args, **kwargs: (calls.append((args, kwargs)) or FakeProcess()))
+    monkeypatch.setattr(engine_module.psutil, "Process", lambda _pid: FakePsProcess())
+    monkeypatch.setattr(engine_module.time, "sleep", lambda *_: None)
+    engine = ComputerEngine.__new__(ComputerEngine)
+    engine.running_apps = []
+    engine._app_owner = None
+    engine._resolve_app = lambda _name, _path: ("explorer.exe", "explorer")
+
+    ok, _message, _details = engine.open_app("File Explorer", str(folder))
+    assert ok is True
+    assert calls[0][0][0] == ["explorer.exe", str(folder)]
+    assert calls[0][1]["shell"] is False
+
+
 def test_list_installed_apps_is_registered():
     assert create_default_tools().get("list_installed_apps") is not None
 

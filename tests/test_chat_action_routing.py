@@ -15,6 +15,36 @@ def _planner():
     return TaskPlanner(tool_registry=create_default_tools())
 
 
+@pytest.mark.asyncio
+async def test_informational_chat_streams_deltas_without_invoking_tool_loop():
+    app = AliceApplication.__new__(AliceApplication)
+    app.initialized = True
+    app.automation_config = SimpleNamespace(max_tool_calls=5)
+    app.system_prompt = "test"
+    app.tool_dispatcher = SimpleNamespace(call_count=0)
+    app.get_tools_for_api = lambda: []
+    async def fake_stream(_messages):
+        for part in ("Speech ", "recognition ", "is ready."):
+            yield part
+    app.runtime = SimpleNamespace(stream_chat=fake_stream)
+    deltas = []
+    result = await AliceApplication.chat_with_tools(
+        app, [{"role": "user", "content": "how does speech recognition work?"}],
+        on_delta=deltas.append,
+    )
+    assert result == "Speech recognition is ready."
+    assert "".join(deltas) == result
+
+
+def test_streamable_conversation_classifier_excludes_desktop_actions():
+    from alice.core.application import AliceApplication
+    app = AliceApplication.__new__(AliceApplication)
+    assert app._is_streamable_conversation("how does speech recognition work?")
+    assert app._is_streamable_conversation("explain faster whisper")
+    assert not app._is_streamable_conversation("open chrome")
+    assert not app._is_streamable_conversation("create a folder named demo")
+
+
 def test_open_youtube_is_routed_to_browser():
     steps = _planner().plan("open youtube")
 

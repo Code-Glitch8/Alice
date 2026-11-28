@@ -10,6 +10,8 @@ were added.
 from __future__ import annotations
 
 import logging
+import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -103,6 +105,8 @@ class Dashboard(QMainWindow):
     voice_recording_changed = Signal(bool)
     transcribing_changed = Signal(bool)
     speaking_changed = Signal(bool)
+    partial_transcript = Signal(str)
+    voice_interrupted = Signal()
     shutdown_command = Signal(bool)     # True = explicit model eject requested
     power_action = Signal(str)          # dashboard power buttons -> UIController.handle_action
     _speech_done = Signal()
@@ -114,6 +118,15 @@ class Dashboard(QMainWindow):
         self.orb = orb                      # legacy Orb state object (kept for compatibility)
         self.runtime_worker = runtime_worker
         self.voice_pipeline = VoicePipeline(config)   # the ONE pipeline; the Orb reuses it
+        self.voice_pipeline.set_partial_transcript_callback(self.partial_transcript.emit)
+        self.voice_pipeline.set_interrupt_callback(self.voice_interrupted.emit)
+        self._streaming_bubble = None
+        self._streaming_answer = ""
+        self._stream_tts_queue = None
+        self._stream_tts_cancel = None
+        self._stream_tts_thread = None
+        self._stream_tts_buffer = ""
+        self._stream_tts_active = False
         self._transcription_worker: TranscriptionWorker | None = None
         self._voice_recording = False
         self._really_exit = False
@@ -737,10 +750,13 @@ class Dashboard(QMainWindow):
 
     def _speak_async(self, text: str, name: str = "ALICE-Speech") -> None:
         """Speak on a worker thread through the existing pipeline; report real start/end."""
+        if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
+            self._cancel_streamed_speech()
         self.speaking_changed.emit(True)
 
         def run() -> None:
             try:
+                self._suspend_wake_word_for_speech()
                 self.voice_pipeline.speak(text)
             finally:
                 self._speech_done.emit()
@@ -770,13 +786,16 @@ class Dashboard(QMainWindow):
         self._fade_animation.start()
 
     def _connect_runtime(self) -> None:
-        self._speech_done.connect(lambda: self.speaking_changed.emit(False))
+        self._speech_done.connect(self._on_speech_finished)
         if not self.runtime_worker:
             self.status_label.setText("Runtime not attached")
             self.chip_lm.set("LM Studio: not attached", "error")
             return
         self.runtime_worker.ready.connect(self._on_runtime_ready)
         self.runtime_worker.response.connect(self._on_response)
+        self.runtime_worker.response_delta.connect(self._on_response_delta)
+        self.partial_transcript.connect(self._on_partial_transcript)
+        self.voice_interrupted.connect(self._on_voice_interrupted)
         self.runtime_worker.error.connect(self._on_runtime_error)
         self.runtime_worker.state_changed.connect(self.status_label.setText)
         self.runtime_worker.confirmation_requested.connect(self._show_confirmation)
@@ -791,7 +810,7 @@ class Dashboard(QMainWindow):
         self.side_ai.set("AI: connected" if connected else "AI: offline", "ok" if connected else "error")
         self._append_chat("alice", detail)
 
-    def _send_message(self) -> None:
+    def _send_message(self, voice_input: bool = False) -> None:
         message = self.chat_input.toPlainText().strip()
         if not message:
             return
@@ -802,17 +821,151 @@ class Dashboard(QMainWindow):
         self.chat_input.clear()
         self.send_button.setEnabled(False)
         self.composer.set_status("ALICE is working on it…")
-        self.runtime_worker.send_message(message)
+        if voice_input and hasattr(self.runtime_worker, "send_voice_message"):
+            self.runtime_worker.send_voice_message(message)
+        else:
+            self.runtime_worker.send_message(message)
+
+    def _on_partial_transcript(self, text: str) -> None:
+        """Show revisable Whisper hypotheses while the microphone is active."""
+        if self._voice_recording and text.strip():
+            self.chat_input.setPlainText(text.strip())
+
+    def _on_voice_interrupted(self) -> None:
+        """Reflect automatic barge-in after the audio pipeline opens the mic."""
+        self._cancel_streamed_speech()
+        if self.runtime_worker and hasattr(self.runtime_worker, "cancel_current_response"):
+            self.runtime_worker.cancel_current_response()
+        if not self.voice_gate():
+            self.voice_pipeline.stop_listening()
+            return
+        self._voice_recording = True
+        self.voice_recording_changed.emit(True)
+        self.composer.set_recording(True, "Listening — you interrupted ALICE. Click stop to send.")
+        self.status_label.setText("Listening…")
+        self._update_mic_chip()
+
+    def _on_speech_finished(self) -> None:
+        self.speaking_changed.emit(False)
+        if self.runtime_worker and self.voice_gate() and not self._voice_recording:
+            self.runtime_worker.resume_wake_word()
+
+    def _suspend_wake_word_for_speech(self) -> None:
+        if not self.runtime_worker or not hasattr(self.runtime_worker, "suspend_wake_word"):
+            return
+        try:
+            future = self.runtime_worker.suspend_wake_word()
+            if future is not None:
+                future.result(timeout=18)
+        except Exception:
+            logger.warning("Could not fully pause wake-word capture before TTS", exc_info=True)
+
+    def _start_streamed_speech(self) -> None:
+        if self._stream_tts_active:
+            return
+        if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
+            self._cancel_streamed_speech()
+            self.voice_pipeline.stop_speaking()
+        self._stream_tts_queue = queue.Queue()
+        self._stream_tts_cancel = threading.Event()
+        self._stream_tts_buffer = ""
+        self._stream_tts_active = True
+        self.speaking_changed.emit(True)
+
+        def run() -> None:
+            try:
+                self._suspend_wake_word_for_speech()
+                while not self._stream_tts_cancel.is_set():
+                    try:
+                        chunk = self._stream_tts_queue.get(timeout=0.2)
+                    except queue.Empty:
+                        continue
+                    if chunk is None:
+                        break
+                    if not self._stream_tts_cancel.is_set():
+                        self.voice_pipeline.speak(chunk)
+            finally:
+                self._speech_done.emit()
+
+        self._stream_tts_thread = threading.Thread(
+            target=run, name="ALICE-StreamingSpeech", daemon=True
+        )
+        self._stream_tts_thread.start()
+
+    def _queue_streamed_speech_delta(self, delta: str) -> None:
+        if not self.speak_replies.isChecked():
+            return
+        self._start_streamed_speech()
+        self._stream_tts_buffer += delta
+        parts = re.split(r"(?<=[.!?])\s+", self._stream_tts_buffer)
+        if len(parts) > 1:
+            for sentence in parts[:-1]:
+                sentence = sentence.strip()
+                if sentence and self._stream_tts_queue is not None:
+                    self._stream_tts_queue.put(sentence)
+            self._stream_tts_buffer = parts[-1]
+
+    def _finish_streamed_speech(self) -> None:
+        if not self._stream_tts_active:
+            return
+        remainder = self._stream_tts_buffer.strip()
+        if remainder and self._stream_tts_queue is not None:
+            self._stream_tts_queue.put(remainder)
+        if self._stream_tts_queue is not None:
+            self._stream_tts_queue.put(None)
+        self._stream_tts_active = False
+        self._stream_tts_buffer = ""
+
+    def _cancel_streamed_speech(self) -> None:
+        if self._stream_tts_cancel is not None:
+            self._stream_tts_cancel.set()
+        if self._stream_tts_queue is not None:
+            try:
+                while True:
+                    self._stream_tts_queue.get_nowait()
+            except queue.Empty:
+                pass
+            self._stream_tts_queue.put(None)
+        self._stream_tts_active = False
+        self._stream_tts_buffer = ""
+        if self.voice_pipeline.speaking:
+            self.voice_pipeline.stop_speaking()
+
+    def _on_response_delta(self, delta: str) -> None:
+        """Render streamed answer tokens in a single live-updating chat bubble."""
+        if not delta:
+            return
+        if self._streaming_bubble is None:
+            self._streaming_answer = ""
+            self._streaming_bubble = self.chat_view.add_message("alice", "")
+        self._streaming_answer += delta
+        self._streaming_bubble.view.setMarkdown(self._streaming_answer)
+        self._streaming_bubble._fit()
+        self._queue_streamed_speech_delta(delta)
 
     def _on_response(self, answer: str) -> None:
-        self._append_chat("alice", answer)
+        had_streamed_speech = self._stream_tts_active
+        if self._streaming_bubble is not None:
+            self._streaming_bubble.view.setMarkdown(answer)
+            self._streaming_bubble._fit()
+            self._streaming_bubble = None
+            self._streaming_answer = ""
+        else:
+            self._append_chat("alice", answer)
+        self._finish_streamed_speech()
         self.send_button.setEnabled(True)
         self.composer.set_status("")
         self.status_label.setText("Connected")
-        if self.speak_replies.isChecked():
+        if self.speak_replies.isChecked() and not had_streamed_speech:
             self._speak_async(answer)
 
     def _on_runtime_error(self, message: str) -> None:
+        self._cancel_streamed_speech()
+        if self._streaming_bubble is not None:
+            self._streaming_bubble.view.setMarkdown(self._streaming_answer or "Response interrupted.")
+            self._streaming_bubble._fit()
+            self._streaming_bubble = None
+            self._streaming_answer = ""
         self._append_chat("error", message)
         self.send_button.setEnabled(True)
         self.composer.set_status("")
@@ -901,7 +1054,7 @@ class Dashboard(QMainWindow):
             self.shutdown_command.emit(bool(command["eject"]))
             return
         self.chat_input.setPlainText(text.strip())
-        self._send_message()
+        self._send_message(voice_input=True)
 
     def _on_transcription_error(self, error: str) -> None:
         self.composer.set_recording(False)

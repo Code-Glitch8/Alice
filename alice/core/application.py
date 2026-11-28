@@ -48,6 +48,8 @@ class AliceApplication:
 
         # Tool system with centralized dispatcher
         self.tool_registry = create_default_tools()
+        from alice.tools.archive_tool import ArchiveFilesTool
+        self.tool_registry.register(ArchiveFilesTool())
         self.task_planner = TaskPlanner(self.tool_registry)
         # Central tool dispatcher - all tool execution goes through this
         self.tool_dispatcher = ToolDispatcher(self.tool_registry, config)
@@ -109,6 +111,7 @@ Available tools:
 - write_file(path: string, content?: string, encoding?: string): Write content to a file
 - delete_file(path: string): Delete a file (always requires explicit approval)
 - delete_folder(path: string, recursive?: boolean): Delete a folder (always requires explicit approval)
+- archive_files(operation: string, sources?: string[], archive_path?: string, destination?: string): Create, extract, or inspect ZIP archives; extraction never overwrites existing files
 
 Computer access policy:
 - Respect the Computer Access Manager permissions and the current Windows account's access.
@@ -150,6 +153,37 @@ Only call tools when the user explicitly requests a computer action. For normal 
         # This can trigger orb state change, dashboard notification, etc.
         # Frontend components can also subscribe to this event
 
+    async def correct_voice_transcript(self, transcript: str) -> str:
+        """Use the local model as a conservative ASR correction pass, never as an action executor."""
+        original = str(transcript or "").strip()
+        if not original:
+            return original
+        from alice.voice.transcript_corrector import correct_voice_transcript
+        deterministic = correct_voice_transcript(original)
+        prompt = (
+            "Correct this speech-recognition transcript. Fix likely ASR spelling, homophone, "
+            "spacing, and proper-name errors using the sentence context. This is transcription "
+            "cleanup only: do not answer the request, execute it, add details, or paraphrase. "
+            "Preserve all names, paths, numbers, and intent. If uncertain, return the original. "
+            "Return only one corrected line, with no explanation.\n\n"
+            f"Original transcript: {deterministic}"
+        )
+        try:
+            result = await self.runtime.chat([
+                {"role": "system", "content": "You are a conservative speech transcript correction engine."},
+                {"role": "user", "content": prompt},
+            ], tools=None)
+            if isinstance(result, dict):
+                result = result.get("content") or result.get("text") or ""
+            candidate = str(result or "").strip().strip('"').strip("'")
+            if (not candidate or "\n" in candidate or len(candidate) > max(160, len(deterministic) * 2)
+                    or len(candidate) < max(1, len(deterministic) // 3)):
+                return deterministic
+            return candidate
+        except Exception:
+            logger.debug("Local transcript correction unavailable; using conservative fallback", exc_info=True)
+            return deterministic
+
     async def ask(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         """Send one prompt to the configured local model."""
         if not self.initialized and not await self.initialize():
@@ -161,7 +195,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
             {"role": "user", "content": prompt},
         ])
 
-    async def chat_with_tools(self, history: List[Dict[str, str]], tools: Optional[List[Dict]] = None) -> str:
+    async def chat_with_tools(self, history: List[Dict[str, str]], tools: Optional[List[Dict]] = None, on_delta=None) -> str:
         """Chat with the model and execute tool calls until a final answer is produced.
 
         Tool results are fed back through this single bounded loop. If Qwen emits
@@ -225,6 +259,21 @@ Only call tools when the user explicitly requests a computer action. For normal 
                 return await self._execute_planned_tasks(
                     history, original_request, [], planned_steps=planned_steps
                 )
+
+        # Stream ordinary conversational answers through LM Studio's existing
+        # OpenAI-compatible streaming endpoint. Explicit desktop actions above
+        # continue through the permission-aware tool/planner path unchanged.
+        if on_delta is not None and self._is_streamable_conversation(request_lower):
+            streamed_parts: list[str] = []
+            async for delta in self.runtime.stream_chat(messages):
+                if not delta:
+                    continue
+                streamed_parts.append(delta)
+                on_delta(delta)
+            streamed_answer = "".join(streamed_parts).strip()
+            if streamed_answer:
+                return streamed_answer
+            raise RuntimeError("LM Studio completed a streaming response without any text.")
 
         max_rounds = max(1, int(getattr(self.automation_config, "max_tool_calls", 5) or 5))
         self.current_tool_call_count = 0
@@ -435,6 +484,20 @@ Only call tools when the user explicitly requests a computer action. For normal 
             or re.search(r"\b[\w.-]+\.[a-z0-9]{1,8}\b", normalized)
         )
 
+    def _is_streamable_conversation(self, request: str) -> bool:
+        """Keep tool execution separate; stream common informational/chat turns."""
+        normalized = " ".join((request or "").casefold().strip().split())
+        if normalized.startswith("please "):
+            normalized = normalized[7:]
+        if normalized in {"hi", "hello", "hey", "hey alice", "good morning", "good afternoon", "good evening"}:
+            return True
+        return normalized.startswith((
+            "what ", "why ", "how ", "who ", "when ", "where ",
+            "explain ", "tell me ", "compare ",
+            "describe ", "summarize ",
+            "can you explain ", "could you explain ",
+        ))
+
     def _is_deterministic_action_request(self, request: str) -> bool:
         """Return True for explicit local actions with reliable deterministic plans."""
         import re
@@ -445,7 +508,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
         return normalized.startswith((
             "open ", "launch ", "start ", "create ", "make ",
             "close ", "quit ", "exit ", "move ", "rename ",
-            "delete ", "remove ",
+            "delete ", "remove ", "zip ", "unzip ", "extract ", "compress ", "archive ",
         ))
 
     def _terminal_action_reply(
@@ -465,7 +528,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
             "move_file", "delete_file", "delete_folder", "type_text",
             "keyboard_shortcut", "mouse_move", "mouse_click", "mouse_scroll",
             "select_text", "copy_paste", "set_clipboard", "close_all_apps",
-            "emergency_stop", "search_files",
+            "emergency_stop", "search_files", "archive_files",
         }
         names = [
             ((call.get("function") or {}).get("name") or "")
@@ -988,6 +1051,14 @@ Only call tools when the user explicitly requests a computer action. For normal 
                 }
                 tool_def["function"]["parameters"]["required"] = ["path"]
 
+            elif tool.name == "archive_files":
+                tool_def["function"]["parameters"]["properties"] = {
+                    "operation": {"type": "string", "enum": ["create", "extract", "list"], "description": "ZIP operation to perform"},
+                    "sources": {"type": "array", "items": {"type": "string"}, "description": "Files/folders to include when operation=create"},
+                    "archive_path": {"type": "string", "description": "ZIP archive path"},
+                    "destination": {"type": "string", "description": "Destination folder when operation=extract"}
+                }
+                tool_def["function"]["parameters"]["required"] = ["operation"]
             tools.append(tool_def)
 
         return tools
