@@ -25,16 +25,17 @@ Hiding the Orb never exits ALICE.
 OFF, STARTING, LOADING MODEL, READY (idle), LISTENING, THINKING, SPEAKING, SUCCESS, ERROR, STOPPING, EJECTING.
 
 ## Model lifecycle rules
-- Opening the dashboard or Windows never loads the model. Showing the Orb at launch leaves it OFF.
+- Opening the dashboard or Windows with the Orb disabled/hidden never loads the model.
+- Launching/showing the Orb (including the configured Orb auto-launch at ALICE startup) triggers model load and verification. If the Orb is not configured to auto-launch, showing it later starts the model.
 - Clicking an OFF Orb / Start ALICE / Load Model: connect, reuse an already-loaded model or load it, then verify via the LM Studio model list before showing READY.
-- Power Off / voice shutdown: stop mic and speech, wait for an active request (up to 30 s), unload, verify, OFF.
-- A model ALICE did not load is left loaded unless the user says "unload/eject the model" or uses Unload Model.
+- Power Off / voice shutdown (including "turn off", "cut it", and "shut down"): stop mic and speech, wait for an active request (up to 30 s), explicitly unload and verify, then OFF. If the request does not finish, keep the model loaded and show ERROR rather than unloading underneath it.
+- Orb auto-hide unloads only a model ALICE loaded itself, unless the user explicitly uses Unload Model or Power Off.
 - Voice phrases only match whole utterances (e.g. "turn off Alice", "shut down", "cut it", "power off", "eject the model"). They never call any Windows shutdown API.
 - Hiding the Orb unloads (ALICE-loaded models only) when "Unload the model when the Orb is hidden" is on (default).
 
 ## Windows manual test procedure
-1. Unload every model in LM Studio, start its server. Launch ALICE: confirm the model stays unloaded (LM Studio "My Models").
-2. Click the Orb: states go STARTING -> LOADING MODEL -> READY; LM Studio shows the model loaded once.
+1. Unload every model in LM Studio, start its server. Launch ALICE with Orb auto-launch enabled: states go STARTING -> LOADING MODEL -> READY; LM Studio shows the model loaded once. With Orb auto-launch disabled, confirm dashboard startup leaves the model unloaded.
+2. Hide and show the Orb: showing it starts/loads the model; repeated launch must not create a duplicate instance.
 3. Click again twice quickly / use Start ALICE: no second instance appears.
 4. Click Orb, speak, click Orb: LISTENING -> THINKING -> SPEAKING (enable "Speak replies") -> SUCCESS -> READY.
 5. Say "turn off Alice" (or type nothing; speak it through the Orb): Orb goes STOPPING -> EJECTING -> OFF and LM Studio shows the model unloaded. Windows stays on.
