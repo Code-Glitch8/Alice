@@ -810,7 +810,7 @@ class Dashboard(QMainWindow):
         self.side_ai.set("AI: connected" if connected else "AI: offline", "ok" if connected else "error")
         self._append_chat("alice", detail)
 
-    def _send_message(self) -> None:
+    def _send_message(self, voice_input: bool = False) -> None:
         message = self.chat_input.toPlainText().strip()
         if not message:
             return
@@ -821,7 +821,10 @@ class Dashboard(QMainWindow):
         self.chat_input.clear()
         self.send_button.setEnabled(False)
         self.composer.set_status("ALICE is working on it…")
-        self.runtime_worker.send_message(message)
+        if voice_input and hasattr(self.runtime_worker, "send_voice_message"):
+            self.runtime_worker.send_voice_message(message)
+        else:
+            self.runtime_worker.send_message(message)
 
     def _on_partial_transcript(self, text: str) -> None:
         """Show revisable Whisper hypotheses while the microphone is active."""
@@ -1051,7 +1054,7 @@ class Dashboard(QMainWindow):
             self.shutdown_command.emit(bool(command["eject"]))
             return
         self.chat_input.setPlainText(text.strip())
-        self._send_message()
+        self._send_message(voice_input=True)
 
     def _on_transcription_error(self, error: str) -> None:
         self.composer.set_recording(False)
