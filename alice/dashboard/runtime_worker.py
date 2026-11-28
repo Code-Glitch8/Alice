@@ -87,17 +87,30 @@ class RuntimeWorker(QThread):
             self.state_changed.emit("Stopped")
 
     def send_message(self, message: str) -> None:
+        self._queue_message(message, correct_voice=False)
+
+    def send_voice_message(self, message: str) -> None:
+        """Correct a voice transcript locally before routing it to the assistant."""
+        self._queue_message(message, correct_voice=True)
+
+    def _queue_message(self, message: str, *, correct_voice: bool) -> None:
         text = message.strip()
         if not text or not self.loop or not self.loop.is_running() or self._stopping:
             self.error.emit("ALICE is still starting or is shutting down. Please try again.")
             return
-        self._active_future = asyncio.run_coroutine_threadsafe(self._send_message(text), self.loop)
+        self._active_future = asyncio.run_coroutine_threadsafe(self._send_message(text, correct_voice=correct_voice), self.loop)
 
-    async def _send_message(self, message: str) -> None:
+    async def _send_message(self, message: str, *, correct_voice: bool = False) -> None:
         if self.runtime is None:
             self.error.emit("The ALICE runtime did not initialize.")
             return
         self.state_changed.emit("Thinking")
+        if correct_voice:
+            try:
+                message = await self.runtime.correct_voice_transcript(message)
+            except Exception:
+                # A correction failure must never block voice commands.
+                pass
         self.history.append({"role": "user", "content": message})
         try:
             if not self.runtime.initialized:
