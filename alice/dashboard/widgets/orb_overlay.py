@@ -93,6 +93,7 @@ class OrbOverlay(QWidget):
     action_requested = Signal(str)  # menu action id (start_voice, stop_voice, power_off, ...)
     open_dashboard = Signal()
     moved = Signal(QPoint)
+    hidden = Signal()             # user hid the Orb (menu, setting or dashboard)
 
     DRAG_THRESHOLD = 5
 
@@ -369,6 +370,7 @@ class OrbOverlay(QWidget):
     def hide_orb(self) -> None:
         self.prefs.enabled = False
         self.hide()
+        self.hidden.emit()
 
     def show_orb(self) -> None:
         self.prefs.enabled = True

@@ -118,9 +118,12 @@ class UIController(QObject):
         """Launch: start runtime if needed, then connect + load + verify the model."""
         if self.power in (PowerState.STARTING, PowerState.LOADING_MODEL):
             return
+        was_off = self.powered_off
         self.powered_off = False
         if self.worker is not None and not self.worker.isRunning():
             self.worker.start()
+        elif was_off and self.worker is not None:
+            self.worker.resume_wake_word()      # existing API; no-op unless wake word is enabled
 
         def job():
             if not self._wait_for_runtime():
@@ -135,12 +138,26 @@ class UIController(QObject):
         self._run_bg("unload", lambda: self.lifecycle.eject(explicit=explicit))
 
     def power_off(self, explicit_eject: bool = False) -> None:
-        if self.lifecycle is None:
-            self.powered_off = True
-            return
         self.powered_off = True
+        if self.lifecycle is None:
+            self.dashboard.force_stop_voice()
+            self._stop_wake_word()
+            return
         self.dashboard.force_stop_voice()          # GUI thread: stop mic + reset buttons
+        self._stop_wake_word()
         self._run_bg("poweroff", lambda: self.lifecycle.power_off(explicit_eject=explicit_eject))
+
+    def _stop_wake_word(self) -> None:
+        """Release the wake-word microphone stream using the detector's own stop API."""
+        import asyncio
+        w = self.worker
+        det = getattr(w, "wake_detector", None)
+        loop = getattr(w, "loop", None)
+        if det is not None and loop is not None and loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(det.stop_async(), loop)
+            except Exception:
+                logger.exception("Could not stop wake-word detector")
 
     def shutdown_by_voice(self, eject: bool) -> None:
         """Voice command recognised: affects ALICE only, never Windows."""
