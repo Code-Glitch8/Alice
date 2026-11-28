@@ -48,6 +48,8 @@ class AliceApplication:
 
         # Tool system with centralized dispatcher
         self.tool_registry = create_default_tools()
+        from alice.tools.archive_tool import ArchiveFilesTool
+        self.tool_registry.register(ArchiveFilesTool())
         self.task_planner = TaskPlanner(self.tool_registry)
         # Central tool dispatcher - all tool execution goes through this
         self.tool_dispatcher = ToolDispatcher(self.tool_registry, config)
@@ -109,6 +111,7 @@ Available tools:
 - write_file(path: string, content?: string, encoding?: string): Write content to a file
 - delete_file(path: string): Delete a file (always requires explicit approval)
 - delete_folder(path: string, recursive?: boolean): Delete a folder (always requires explicit approval)
+- archive_files(operation: string, sources?: string[], archive_path?: string, destination?: string): Create, extract, or inspect ZIP archives; extraction never overwrites existing files
 
 Computer access policy:
 - Respect the Computer Access Manager permissions and the current Windows account's access.
@@ -1017,6 +1020,14 @@ Only call tools when the user explicitly requests a computer action. For normal 
                 }
                 tool_def["function"]["parameters"]["required"] = ["path"]
 
+            elif tool.name == "archive_files":
+                tool_def["function"]["parameters"]["properties"] = {
+                    "operation": {"type": "string", "enum": ["create", "extract", "list"], "description": "ZIP operation to perform"},
+                    "sources": {"type": "array", "items": {"type": "string"}, "description": "Files/folders to include when operation=create"},
+                    "archive_path": {"type": "string", "description": "ZIP archive path"},
+                    "destination": {"type": "string", "description": "Destination folder when operation=extract"}
+                }
+                tool_def["function"]["parameters"]["required"] = ["operation"]
             tools.append(tool_def)
 
         return tools
