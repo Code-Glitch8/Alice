@@ -123,6 +123,24 @@ def test_dashboard_startup_does_not_load_model_or_start_lifecycle(env):
     assert dash.ui_controller.current_state() == OrbState.OFF
 
 
+def test_auto_launched_orb_loads_model(env):
+    adapter = FakeAdapter()
+    dash, _, _ = env(adapter)
+    # Orb startup is the model power-on event; dashboard/runtime alone is not.
+    dash.start_orb_if_enabled()
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.READY)
+    assert adapter.load_calls == 1
+
+
+def test_showing_hidden_orb_loads_model(env):
+    adapter = FakeAdapter()
+    dash, _, _ = env(adapter)
+    dash.orb_overlay.hide()
+    dash._toggle_orb_visibility()
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.READY)
+    assert adapter.load_calls == 1
+
+
 def test_only_one_voice_pipeline_exists(env):
     dash, _, _ = env()
     assert FakePipeline.instances == 1
@@ -204,6 +222,17 @@ def test_voice_shutdown_phrase_unloads_and_is_not_sent_as_chat(env):
     assert worker.sent == []
     assert dash.voice_pipeline.speech_stops >= 1
     assert worker.runtime.runtime.model_loaded is False
+
+
+def test_voice_shutdown_ejects_model_even_if_preloaded_externally(env):
+    adapter = FakeAdapter(loaded=True)
+    dash, _, _ = env(adapter)
+    dash.ui_controller.start_alice()
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.READY)
+    dash.ui_controller.shutdown_by_voice(False)  # "turn off" / "cut it"
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.OFF)
+    assert adapter.unload_calls == 1
+    assert adapter.loaded is False
 
 
 def test_power_off_blocks_hotkey_then_restart_loads_again(env):
