@@ -105,13 +105,6 @@ class RuntimeWorker(QThread):
             self.error.emit("The ALICE runtime did not initialize.")
             return
         self.state_changed.emit("Thinking")
-        if correct_voice:
-            try:
-                message = await self.runtime.correct_voice_transcript(message)
-            except Exception:
-                # A correction failure must never block voice commands.
-                pass
-        self.history.append({"role": "user", "content": message})
         try:
             if not self.runtime.initialized:
                 # initialize() already starts the hotkey/orb services on first launch.
@@ -127,6 +120,13 @@ class RuntimeWorker(QThread):
                 raise RuntimeError(
                     self.runtime.ai_adapter.last_error or "Could not load the configured model."
                 )
+            if correct_voice:
+                try:
+                    message = await self.runtime.correct_voice_transcript(message)
+                except Exception:
+                    # A correction failure must never block voice commands.
+                    pass
+            self.history.append({"role": "user", "content": message})
             answer = await self.runtime.chat_with_tools(self.history, on_delta=self.response_delta.emit)
             answer = (answer or "").strip()
             if not answer:
