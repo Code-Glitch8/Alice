@@ -750,6 +750,8 @@ class Dashboard(QMainWindow):
 
     def _speak_async(self, text: str, name: str = "ALICE-Speech") -> None:
         """Speak on a worker thread through the existing pipeline; report real start/end."""
+        if self.runtime_worker and hasattr(self.runtime_worker, "suspend_wake_word"):
+            self.runtime_worker.suspend_wake_word()
         if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
             self._cancel_streamed_speech()
         self.speaking_changed.emit(True)
@@ -785,7 +787,7 @@ class Dashboard(QMainWindow):
         self._fade_animation.start()
 
     def _connect_runtime(self) -> None:
-        self._speech_done.connect(lambda: self.speaking_changed.emit(False))
+        self._speech_done.connect(self._on_speech_finished)
         if not self.runtime_worker:
             self.status_label.setText("Runtime not attached")
             self.chip_lm.set("LM Studio: not attached", "error")
@@ -841,12 +843,19 @@ class Dashboard(QMainWindow):
         self.status_label.setText("Listening…")
         self._update_mic_chip()
 
+    def _on_speech_finished(self) -> None:
+        self.speaking_changed.emit(False)
+        if self.runtime_worker and self.voice_gate() and not self._voice_recording:
+            self.runtime_worker.resume_wake_word()
+
     def _start_streamed_speech(self) -> None:
         if self._stream_tts_active:
             return
         if self._stream_tts_thread is not None and self._stream_tts_thread.is_alive():
             self._cancel_streamed_speech()
             self.voice_pipeline.stop_speaking()
+        if self.runtime_worker and hasattr(self.runtime_worker, "suspend_wake_word"):
+            self.runtime_worker.suspend_wake_word()
         self._stream_tts_queue = queue.Queue()
         self._stream_tts_cancel = threading.Event()
         self._stream_tts_buffer = ""
