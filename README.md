@@ -224,6 +224,10 @@ ALICE uses a bounded goal-oriented agent loop: understand the requested outcome,
 
 The Windows tool layer remains local in both provider modes. ALICE's registered tools run on this PC and continue to use the Computer Access Manager, Windows account permissions, and explicit confirmation for protected actions. The model provider only supplies reasoning and tool-call proposals.
 
+### Local agent memory
+
+ALICE can save a preference or fact only when you explicitly ask it to remember it, then retrieve matching items with a keyword search. Memory is stored locally in `%ALICE_HOME%\agent_memory.json`. The **Agent Memory** setting can disable both saving and recall. The memory store rejects common credential, code, address, and financial-information patterns; do not use it to store secrets. Recent task run records are stored separately in `%ALICE_HOME%\agent_runs`.
+
 ### Choose the LLM provider
 
 Open **Settings → AI Provider**:
