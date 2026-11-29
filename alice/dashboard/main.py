@@ -820,7 +820,9 @@ class Dashboard(QMainWindow):
         if power == PowerState.READY and lifecycle and lifecycle.model_id:
             self.chip_model.set(f"Model: {lifecycle.model_id}", "ok")
         elif power == PowerState.OFF:
-            self.chip_model.set(f"Model: {self.config.ai.model_name} (not loaded)", "muted")
+            provider_mode = str(getattr(self.config.ai, "provider_mode", "offline")).lower()
+            configured_model = getattr(self.config.ai, "api_model", "") if provider_mode == "api" else self.config.ai.model_name
+            self.chip_model.set(f"Model: {configured_model or 'not configured'} (not loaded)", "muted")
         elif power == PowerState.ERROR:
             self._append_chat("error", detail)
 
@@ -1362,7 +1364,9 @@ class Dashboard(QMainWindow):
         self.gpu.request()
         lc = self.ui_controller.lifecycle
         loaded = lc.model_id if lc and lc.is_ready else None
-        self.model_card.set_value(loaded or self.config.ai.model_name,
+        provider_mode = str(getattr(self.config.ai, "provider_mode", "offline")).lower()
+        configured_model = getattr(self.config.ai, "api_model", "") if provider_mode == "api" else self.config.ai.model_name
+        self.model_card.set_value(loaded or configured_model,
                                   "Loaded and ready" if loaded else "Configured model (not loaded)")
         conn = {True: "Connected", False: "Offline", None: "Checking…"}[self._lm_connected]
         provider_mode = str(getattr(self.config.ai, "provider_mode", "offline")).lower()
