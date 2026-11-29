@@ -231,7 +231,11 @@ class TaskPlanner:
             elif supplied.lower().startswith("exactly "):
                 text = supplied[8:].strip()
             else:
-                text = None
+                # A plain, unquoted phrase after "type/write" is still the
+                # requested literal text. Speech input commonly produces this
+                # form; only explicit "short note about ..." requests are sent
+                # to the local model for content generation above.
+                text = supplied.rstrip(" .!?")
             if text:
                 steps.append(TaskStep(2, f"Focus {app_name}", "focus_app", {"app_name": app_name}))
                 if "notepad" in app_name.lower():
@@ -374,7 +378,7 @@ class TaskPlanner:
             flags=re.IGNORECASE,
         )
         folder_pattern = re.compile(
-            r"\b(?:subfolders?|child\s+folders?|folders?|directories)\s+"
+            r"\b(?:subfolders?|child\s+folders?|folders|directories)\s+"
             r"(?:named|called)?\s*(?P<names>.+?)\s+"
             r"(?:inside|under|within)\s+"
             r"(?P<parent>it|that\s+folder|the\s+new\s+folder|the\s+main\s+folder|"
