@@ -181,17 +181,14 @@ def test_hierarchical_create_request_plans_all_subfolders_and_files(monkeypatch,
     steps = _planner().legacy_planner.plan(request)
 
     assert [step.tool_name for step in steps] == [
-        "create_folder", "create_folder", "create_folder", "create_folder",
-        "write_file", "write_file", "write_file",
+        "create_folder", "write_file", "write_file", "write_file",
     ]
     root = tmp_path / "Desktop" / "ALICE_Complex_Test"
     assert steps[0].parameters["path"] == str(root)
-    assert [Path(step.parameters["path"]).name for step in steps[1:4]] == [
-        "Documents", "Research", "Reports",
-    ]
-    assert Path(steps[4].parameters["path"]) == root / "Documents" / "task_log.txt"
-    assert Path(steps[5].parameters["path"]) == root / "Research" / "research_links.txt"
-    assert Path(steps[6].parameters["path"]) == root / "Reports" / "summary.txt"
+    assert set(steps[0].parameters["folders"]) == {"Documents", "Research", "Reports"}
+    assert Path(steps[1].parameters["path"]) == root / "Documents" / "task_log.txt"
+    assert Path(steps[2].parameters["path"]) == root / "Research" / "research_links.txt"
+    assert Path(steps[3].parameters["path"]) == root / "Reports" / "summary.txt"
 
 
 def test_subfolder_followup_uses_previously_created_folder(tmp_path):
@@ -203,13 +200,10 @@ def test_subfolder_followup_uses_previously_created_folder(tmp_path):
 
     steps = _planner().legacy_planner.plan(request, context_folder=str(root))
 
-    assert [step.tool_name for step in steps] == [
-        "create_folder", "create_folder", "create_folder", "write_file",
-    ]
-    assert Path(steps[0].parameters["path"]) == root / "Documents"
-    assert Path(steps[1].parameters["path"]) == root / "Research"
-    assert Path(steps[2].parameters["path"]) == root / "Reports"
-    assert Path(steps[3].parameters["path"]) == root / "Documents" / "task_log.txt"
+    assert [step.tool_name for step in steps] == ["create_folder", "write_file"]
+    assert Path(steps[0].parameters["path"]) == root
+    assert set(steps[0].parameters["folders"]) == {"Documents", "Research", "Reports"}
+    assert Path(steps[1].parameters["path"]) == root / "Documents" / "task_log.txt"
 
 
 def test_search_for_folder_in_drive_extracts_query_and_scope():
@@ -312,10 +306,10 @@ async def test_subfolder_followup_uses_confirmed_folder_from_conversation_histor
     assert result == "Created all requested children"
     app.runtime.chat.assert_not_awaited()
     steps = app._execute_planned_tasks.await_args.kwargs["planned_steps"]
-    assert [step.tool_name for step in steps] == [
-        "create_folder", "create_folder", "create_folder", "write_file",
-    ]
-    assert Path(steps[3].parameters["path"]) == root / "Documents" / "task_log.txt"
+    assert [step.tool_name for step in steps] == ["create_folder", "write_file"]
+    assert Path(steps[0].parameters["path"]) == root
+    assert set(steps[0].parameters["folders"]) == {"Documents", "Research", "Reports"}
+    assert Path(steps[1].parameters["path"]) == root / "Documents" / "task_log.txt"
 
 
 def test_alice_wake_word_prefix_does_not_disable_deterministic_create_routing():
