@@ -1278,6 +1278,23 @@ Only call tools when the user explicitly requests a computer action. For normal 
             except (OSError, RuntimeError):
                 return False
 
+        # Semantic UI clicks can submit forms, approve dialogs, or change app state.
+        # Always require an explicit user approval for this tool, even when generic
+        # Category B actions are configured for automatic approval.
+        if tool.name == "click_ui_element":
+            callback = self.permission_confirmation_callback
+            if not callable(callback):
+                return False
+            summary = f"{description or tool.name}: {json.dumps(arguments, ensure_ascii=False, default=str)}"
+            try:
+                result = callback(tool.name, summary)
+                if inspect.isawaitable(result):
+                    result = await result
+                return result is True
+            except Exception:
+                logger.exception("UI control-click confirmation failed")
+                return False
+
         if destructive:
             if not bool(getattr(self.automation_config, "require_confirmation_for_destructive", True)):
                 # This setting may disable ALICE's extra confirmation, but the
