@@ -119,6 +119,8 @@ Available tools:
 - delete_file(path: string): Delete a file (always requires explicit approval)
 - delete_folder(path: string, recursive?: boolean): Delete a folder (always requires explicit approval)
 - archive_files(operation: string, sources?: string[], archive_path?: string, destination?: string): Create, extract, or inspect ZIP archives; extraction never overwrites existing files
+- inspect_active_window(): Inspect visible accessible control labels in the active window without reading typed field contents
+- click_ui_element(name: string, control_type?: string): Click one exact accessible control in the active window after explicit user approval
 
 Computer access policy:
 - Respect the Computer Access Manager permissions and the current Windows account's access.
