@@ -75,7 +75,8 @@ def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
 
     # The legacy parser recognizes this canonical "with folders named ... inside it"
     # form and already resolves Desktop/Documents/Downloads correctly.
+    location_suffix = f" {location}" if location else ""
     return (
-        f"Create a folder named {root_name}{location} "
+        f"Create a folder named {root_name}{location_suffix} "
         f"with folders named {', '.join(names)} inside it"
     )
