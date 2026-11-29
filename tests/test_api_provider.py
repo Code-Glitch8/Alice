@@ -29,7 +29,8 @@ class _ProviderHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.__class__.requests.append(("GET", self.path, self.headers.get("Authorization")))
-        if self.headers.get("Authorization") != f"Bearer {self.expected_key}":
+        expected_auth = f"Bearer {self.expected_key}" if self.expected_key else None
+        if self.headers.get("Authorization") != expected_auth:
             return self._send(401, {"error": {"message": "invalid API key"}})
         if self.path == "/v1/models":
             return self._send(200, {"data": [{"id": "free-model:latest", "object": "model"}]})
@@ -60,6 +61,7 @@ class _ProviderHandler(BaseHTTPRequestHandler):
 @pytest.fixture
 def provider_server():
     _ProviderHandler.requests = []
+    _ProviderHandler.expected_key = "test-secret"
     server = ThreadingHTTPServer(("127.0.0.1", 0), _ProviderHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -135,10 +137,15 @@ def test_api_provider_requires_exact_model_id(provider_server):
 def test_provider_factory_selects_api_without_local_fallback(provider_server):
     config = _config(provider_server)
     config.ai.provider_mode = "api"
-    adapter = create_ai_adapter(config)
-
-    assert isinstance(adapter, OpenAICompatibleAdapter)
-    assert adapter.start_runtime() is True
+    previous_key = _ProviderHandler.expected_key
+    try:
+        # Exercise the no-auth variant of an OpenAI-compatible free endpoint.
+        _ProviderHandler.expected_key = ""
+        adapter = create_ai_adapter(config)
+        assert isinstance(adapter, OpenAICompatibleAdapter)
+        assert adapter.start_runtime() is True
+    finally:
+        _ProviderHandler.expected_key = previous_key
 
 
 def test_provider_factory_keeps_offline_default(monkeypatch):
