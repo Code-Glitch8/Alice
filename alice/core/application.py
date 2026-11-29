@@ -221,31 +221,43 @@ Only call tools when the user explicitly requests a computer action. For normal 
         ])
 
     def _report_agent_progress(self, phase: str, detail: str = "") -> None:
-        callback = self.agent_progress_callback
+        callback = getattr(self, "agent_progress_callback", None)
         if callable(callback):
             try:
                 callback(str(phase), str(detail))
             except Exception:
                 logger.debug("Agent progress callback failed", exc_info=True)
 
+    def _record_agent_tool_result(self, tool_name: str, result: Any) -> None:
+        orchestrator = getattr(self, "agent_orchestrator", None)
+        if orchestrator is not None:
+            orchestrator.record_tool_result(tool_name, result)
+
     async def chat_with_tools(self, history: List[Dict[str, str]], tools: Optional[List[Dict]] = None, on_delta=None) -> str:
         """Run a complete goal lifecycle around the existing bounded tool loop."""
         goal = self._get_user_message(history) or "Assistant conversation"
-        self.agent_orchestrator.start_task(goal)
+        orchestrator = getattr(self, "agent_orchestrator", None)
+        if orchestrator is not None:
+            orchestrator.start_task(goal)
         self._report_agent_progress("Planning", "Understanding the goal and selecting the next safe step.")
         try:
             answer = await self._chat_with_tools_impl(history, tools=tools, on_delta=on_delta)
-            run = self.agent_orchestrator.finish_task(answer)
-            status = str(run.get("status", "completed"))
+            if orchestrator is not None:
+                run = orchestrator.finish_task(answer)
+                status = str(run.get("status", "completed"))
+            else:
+                status = "completed"
             phase = "Completed" if status == "completed" else "Needs attention"
             self._report_agent_progress(phase, answer[:180])
             return answer
         except asyncio.CancelledError:
-            self.agent_orchestrator.fail_task("The task was stopped before completion.")
+            if orchestrator is not None:
+                orchestrator.fail_task("The task was stopped before completion.")
             self._report_agent_progress("Stopped", "The active task was cancelled.")
             raise
         except Exception as exc:
-            self.agent_orchestrator.fail_task(str(exc))
+            if orchestrator is not None:
+                orchestrator.fail_task(str(exc))
             self._report_agent_progress("Failed", str(exc))
             raise
 
@@ -690,7 +702,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
             except Exception as exc:
                 result = {"status": "error", "error": str(exc)}
             step.result = result
-            self.agent_orchestrator.record_tool_result(step.tool_name, result)
+            self._record_agent_tool_result(step.tool_name, result)
             status = result.get("status") if isinstance(result, dict) else None
             step.verified = status in {"success", "navigated", "search_completed", "completed"}
             message = (
@@ -1255,7 +1267,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
             else:
                 result = await self.tool_dispatcher.execute_async(tool_name, arguments)
 
-            self.agent_orchestrator.record_tool_result(tool_name, result)
+            self._record_agent_tool_result(tool_name, result)
             status = result.get("status", "unknown") if isinstance(result, dict) else "unknown"
             self._report_agent_progress(
                 "Observing" if status in {"success", "completed", "navigated", "search_completed"} else "Recovering",
