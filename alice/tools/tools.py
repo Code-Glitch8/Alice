@@ -244,7 +244,7 @@ class CreateFolderTool(Tool):
     """Create a folder."""
 
     def __init__(self):
-        super().__init__("create_folder", "Create a folder", required_permission="A")
+        super().__init__("create_folder", "Create a folder and an optional complete nested folder structure in one operation", required_permission="A")
 
     def _resolve_folder_path(self, path: str) -> Path:
         """Resolve a folder path using Windows known folder API for proper user folder paths.
@@ -352,68 +352,128 @@ class CreateFolderTool(Tool):
                             return fallback_path / rest if rest else fallback_path
 
         # Final fallback: use current directory's parent
-        return Path(path).resolve() if Path(path).is_absolute() else Path.cwd() / path
+        return Path(pa    def execute(self, **kwargs) -> dict:
+        """Create a root folder and all requested relative subfolder paths.
 
-    def execute(self, **kwargs) -> dict:
+        Args:
+            path: Root folder path to create (required).
+            folders: Optional list of relative folder paths under the root.
+                Example: ["src", "src/components", "tests"] creates a complete tree.
+                Never include absolute paths or parent traversal segments.
+        """
+        from pathlib import Path, PureWindowsPath
+        from alice.core.config import Config
+
         path = kwargs.get("path")
-        if not path:
+        if not isinstance(path, str) or not path.strip():
             return {
-                "status": "error",
-                "action": "create_folder",
-                "path": None,
+                "status": "error", "action": "create_folder", "path": None,
                 "message": "Missing required parameter: path",
                 "result": None,
-                "verification": {"folder_exists": False},
-                "error": "Missing required parameter: path"
+                "verification": {"folder_exists": False, "all_folders_exist": False},
+                "error": "Missing required parameter: path",
             }
-        try:
-            from alice.computer.engine import ComputerEngine
-            from alice.core.config import Config
-            config = Config.load()
-            engine = ComputerEngine(config)
 
-            # Resolve and enforce the user's Computer Access Manager settings.
-            resolved_path = self._resolve_folder_path(path)
+        folders = kwargs.get("folders", kwargs.get("subfolders", kwargs.get("directories", kwargs.get("folder_paths", []))))
+        if folders is None:
+            folders = []
+        elif isinstance(folders, str):
+            folders = [folders]
+        elif not isinstance(folders, (list, tuple)):
+            return {"status": "error", "action": "create_folder", "path": path,
+                    "message": "folders must be a list of relative folder paths.",
+                    "error": "Invalid folders parameter."}
+        if len(folders) > 250:
+            return {"status": "error", "action": "create_folder", "path": path,
+                    "message": "A single folder structure is limited to 250 subfolders.",
+                    "error": "Too many folders requested."}
+
+        try:
+            config = Config.load()
             access = ComputerAccessManager(config)
             if not access.permission_enabled("create_folder"):
-                return {"status": "blocked", "action": "create_folder", "error": "Creating files and folders is disabled in ALICE settings."}
-            allowed, reason = access.validate_path(resolved_path)
-            if not allowed:
-                return {"status": "blocked", "action": "create_folder", "error": reason}
+                return {"status": "blocked", "action": "create_folder",
+                        "error": "Creating files and folders is disabled in ALICE settings."}
 
-            success, message = engine.create_folder(str(resolved_path))
+            root = self._resolve_folder_path(path).expanduser().resolve(strict=False)
+            targets = [root]
+            seen = {str(root).casefold()}
 
-            # Verify the folder exists after creation
-            folder_actually_exists = resolved_path.exists() and resolved_path.is_dir()
-            verification_result = {
-                "folder_exists": folder_actually_exists,
-                "resolved_path": str(resolved_path) if success else None
-            }
+            # Validate every relative path before creating anything. This keeps
+            # a malformed child such as ../outside from escaping the root.
+            for item in folders:
+                if not isinstance(item, str) or not item.strip():
+                    return {"status": "error", "action": "create_folder", "path": str(root),
+                            "message": "Every folders entry must be a non-empty relative path.",
+                            "error": "Invalid folder path entry."}
+                relative = item.strip().replace("\\", "/")
+                while relative.startswith("./"):
+                    relative = relative[2:]
+                windows_path = PureWindowsPath(relative)
+                parts = [part for part in relative.split("/") if part not in ("", ".")]
+                if (not parts or relative.startswith("/") or windows_path.is_absolute()
+                        or bool(windows_path.drive) or any(part == ".." for part in parts)):
+                    return {"status": "error", "action": "create_folder", "path": str(root),
+                            "message": f"Rejected unsafe subfolder path: {item}",
+                            "error": "Subfolder paths must stay inside the root folder."}
 
-            # Override success if folder doesn't actually exist
-            if success and not folder_actually_exists:
-                message = f"Folder creation reported success but folder not found at {resolved_path}"
-                success = False
+                target = root.joinpath(*parts).resolve(strict=False)
+                try:
+                    target.relative_to(root)
+                except ValueError:
+                    return {"status": "error", "action": "create_folder", "path": str(root),
+                            "message": f"Rejected subfolder path outside the root: {item}",
+                            "error": "Subfolder paths must stay inside the root folder."}
+                key = str(target).casefold()
+                if key not in seen:
+                    seen.add(key)
+                    targets.append(target)
+
+            # Apply ALICE's path policy to the root and every child first.
+            for target in targets:
+                allowed, reason = access.validate_path(target)
+                if not allowed:
+                    return {"status": "blocked", "action": "create_folder", "path": str(root),
+                            "message": reason, "error": reason}
+
+            created = []
+            failures = []
+            for target in targets:
+                try:
+                    target.mkdir(parents=True, exist_ok=True)
+                    if target.is_dir():
+                        created.append(str(target))
+                    else:
+                        failures.append(f"Path exists but is not a folder: {target}")
+                except (OSError, PermissionError) as exc:
+                    failures.append(f"{target}: {exc}")
+
+            root_exists = root.is_dir()
+            all_exist = root_exists and not failures and len(created) == len(targets)
+            if all_exist:
+                status = "success"
+                message = f"Created/verified the complete folder structure: {len(created)} folder(s) at {root}"
+            elif created:
+                status = "partial"
+                message = f"Created {len(created)} folder(s), but some folders failed: " + "; ".join(failures)
+            else:
+                status = "error"
+                message = "; ".join(failures) or f"Could not create folder structure at {root}"
 
             return {
-                "status": "success" if success else "error",
-                "action": "create_folder",
-                "path": str(resolved_path),
-                "original_path": path,
-                "message": message,
-                "result": {"path": str(resolved_path)} if success else None,
-                "verification": verification_result,
-                "error": None if success else message
+                "status": status, "action": "create_folder", "path": str(root), "message": message,
+                "result": {"root": str(root), "folders": created,
+                           "folders_created_or_verified": len(created), "failures": failures},
+                "verification": {"folder_exists": root_exists, "all_folders_exist": all_exist,
+                                 "folder_count": len(created)},
+                "error": None if status == "success" else message,
             }
-        except Exception as e:
-            logger.error(f"CreateFolderTool error: {e}")
-            return {
-                "status": "error",
-                "action": "create_folder",
-                "path": path,
-                "message": str(e),
-                "result": None,
-                "verification": {"folder_exists": False},
+        except Exception as exc:
+            logger.exception("CreateFolderTool error")
+            return {"status": "error", "action": "create_folder", "path": path,
+                    "message": str(exc), "result": None,
+                    "verification": {"folder_exists": False, "all_folders_exist": False},
+                    "error": str(exc)}er_exists": False},
                 "error": str(e)
             }
 
