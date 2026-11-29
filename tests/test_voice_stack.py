@@ -91,6 +91,69 @@ def test_tts_uses_piper_when_kokoro_fails(tmp_path):
     assert tts.last_error is None
 
 
+
+
+def test_stream_tts_prefetches_two_segments_and_reuses_one_output_stream(tmp_path, monkeypatch):
+    import queue
+    import sys
+    import time
+    import threading
+    from types import SimpleNamespace
+
+    tts = _make_tts(tmp_path)
+    generated = []
+    played = []
+    first_write_saw = []
+
+    def synthesize(text, disabled):
+        time.sleep(0.005)
+        index = len(generated) + 1
+        generated.append(text)
+        return {
+            "text": text,
+            "samples": np.full((100, 1), index / 10.0, dtype=np.float32),
+            "sample_rate": 1000,
+        }
+
+    class FakeOutputStream:
+        opened = 0
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            type(self).opened += 1
+        def start(self):
+            return None
+        def write(self, block):
+            if not first_write_saw:
+                first_write_saw.append(len(generated))
+            played.append(float(block[0, 0]))
+            time.sleep(0.002)
+        def stop(self):
+            return None
+        def close(self):
+            return None
+        def abort(self):
+            return None
+
+    monkeypatch.setattr(tts, "_prepare_stream_segment", synthesize)
+    monkeypatch.setitem(
+        sys.modules,
+        "sounddevice",
+        SimpleNamespace(OutputStream=FakeOutputStream, stop=lambda: None),
+    )
+
+    source = queue.Queue()
+    for sentence in ("first sentence", "second sentence", "third sentence"):
+        source.put(sentence)
+    source.put(None)
+
+    tts.speak_stream(source, threading.Event())
+
+    assert generated == ["first sentence", "second sentence", "third sentence"]
+    assert first_write_saw and first_write_saw[0] >= 2
+    assert FakeOutputStream.opened == 1
+    assert played[:2] == [0.1, 0.1]
+    assert 0.2 in played and 0.3 in played
+
 def test_tts_uses_sapi_as_last_resort(tmp_path):
     tts = _make_tts(tmp_path)
     calls = []

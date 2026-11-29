@@ -237,6 +237,12 @@ class UIController(QObject):
 
     def _on_speaking(self, active: bool) -> None:
         self.speaking = active
+        if active:
+            self._level_timer.start()
+        elif not self.listening:
+            self._level_timer.stop()
+            if self.orb is not None:
+                self.orb.set_audio_level(0.0)
         self._refresh_visuals()
 
     def _on_worker_state(self, text: str) -> None:
@@ -271,19 +277,22 @@ class UIController(QObject):
         self._refresh_visuals()
 
     def _poll_audio_level(self) -> None:
-        """Real RMS of the latest captured microphone frame (read-only)."""
+        """Read real speaker amplitude while speaking, or mic RMS while listening."""
         if self.orb is None:
             return
         level = None
-        try:
-            import numpy as np
-            with self.pipeline._audio_lock:
-                frame = self.pipeline._frames[-1] if self.pipeline._frames else None
-            if frame is not None:
-                rms = float(np.sqrt(np.mean(np.square(frame))))
-                level = min(1.0, rms * 8.0)
-        except Exception:
-            level = None
+        if self.speaking:
+            level = getattr(self.pipeline, "output_audio_level", 0.0)
+        elif self.listening:
+            try:
+                import numpy as np
+                with self.pipeline._audio_lock:
+                    frame = self.pipeline._frames[-1] if self.pipeline._frames else None
+                if frame is not None:
+                    rms = float(np.sqrt(np.mean(np.square(frame))))
+                    level = min(1.0, rms * 8.0)
+            except Exception:
+                level = None
         self.orb.set_audio_level(level)
 
     def current_state(self) -> OrbState:

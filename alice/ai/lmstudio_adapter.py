@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import time
 from typing import Any, AsyncGenerator, Dict, Iterator, List, Optional
@@ -268,15 +269,68 @@ class LMStudioAdapter(AIProvider):
         logger.error(self.last_error)
         return False
 
-    def stop_runtime(self) -> bool:
-        """Disconnect ALICE; leave the LM Studio server running for other local apps."""
+    def stop_runtime(self, *, stop_server: bool = False) -> bool:
+        """Disconnect ALICE and optionally stop the LM Studio server on request.
+
+        The default preserves a server used by other local applications. The
+        explicit ALICE power-off action passes stop_server=True; in that case
+        the documented LM Studio CLI is used and the local port is checked.
+        """
         try:
-            self.unload_model()
+            if self.model_loaded:
+                self.unload_model()
         except Exception:
             logger.exception("Failed to unload model while stopping adapter")
+            self.last_error = "Could not unload the model before stopping the server."
+            return False
+
+        if stop_server:
+            cli = self._find_lms()
+            if not cli:
+                self.last_error = (
+                    "The model was unloaded, but the LM Studio CLI was not found, "
+                    "so the local server could not be stopped."
+                )
+                return False
+            try:
+                result = subprocess.run(
+                    [cli, "server", "stop"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=30,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    check=False,
+                )
+            except Exception as exc:
+                self.last_error = f"Could not stop the LM Studio server: {exc}"
+                logger.exception(self.last_error)
+                return False
+            if result.returncode != 0:
+                detail = (result.stdout or "").strip()[-500:]
+                self.last_error = "LM Studio server stop failed" + (f": {detail}" if detail else ".")
+                logger.error(self.last_error)
+                return False
+
+            parsed = urlparse(self.base_url)
+            host = parsed.hostname or "127.0.0.1"
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                try:
+                    with socket.create_connection((host, port), timeout=0.5):
+                        time.sleep(0.25)
+                except OSError:
+                    break
+            else:
+                self.last_error = "LM Studio accepted the stop command, but its server port is still reachable."
+                return False
+
+        self._started_server = False
+        self._server_process = None
         self.runtime_running = False
-        # Deliberately do not kill the server: it may be shared by the user or
-        # another local application. The model is unloaded separately.
+        self.last_error = None
         return True
 
     def list_models(self) -> List[Dict[str, Any]]:

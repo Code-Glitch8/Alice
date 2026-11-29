@@ -20,6 +20,8 @@ class FakeAdapter:
         self.unload_effective = unload_effective
         self.load_calls = 0
         self.unload_calls = 0
+        self.stop_calls = 0
+        self.stop_server_requested = False
         self.last_error = None
 
     def start_runtime(self):
@@ -51,6 +53,12 @@ class FakeAdapter:
             return False
         if self.unload_effective:
             self.loaded = False
+        return True
+
+    def stop_runtime(self, *, stop_server=False):
+        self.stop_calls += 1
+        self.stop_server_requested = bool(stop_server)
+        self.server_up = not stop_server
         return True
 
 
@@ -153,6 +161,7 @@ def test_external_model_not_unloaded_unless_explicit():
     assert lc.power_off(explicit_eject=True) is True
     assert adapter.unload_calls == 1
     assert adapter.loaded is False
+    assert adapter.stop_calls == 1 and adapter.stop_server_requested is True
 
 
 def test_restart_after_shutdown_loads_again():
@@ -220,6 +229,7 @@ def test_power_off_never_touches_windows(monkeypatch):
 @pytest.mark.parametrize("phrase", [
     "Turn off ALICE.", "Shut down.", "Cut it.", "Stop ALICE", "Power off",
     "hey alice, please shut down", "Turn off.", "power off alice",
+    "Alice stop", "ALICE, stop!", "Alice turn off", "hey Alice, turn off",
 ])
 def test_shutdown_phrases_power_off(phrase):
     match = match_shutdown_command(phrase)

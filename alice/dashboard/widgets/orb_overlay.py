@@ -262,8 +262,8 @@ class OrbOverlay(QWidget):
 
         # 4. energy core
         pulse = 1.0 + 0.12 * math.sin(self._phase * (5.0 if self.state in (OrbState.THINKING, OrbState.SPEAKING) else 2.0))
-        if self.state == OrbState.LISTENING and self.audio_level is not None:
-            pulse += 0.5 * self.audio_level
+        if self.state in (OrbState.LISTENING, OrbState.SPEAKING) and self.audio_level is not None:
+            pulse += (0.5 if self.state == OrbState.LISTENING else 0.72) * self.audio_level
         cr = r * 0.42 * pulse
         core = QRadialGradient(QPointF(0, 0), cr * 1.6)
         w = QColor(255, 255, 255, int(255 * c["core"] * dim))
@@ -280,12 +280,15 @@ class OrbOverlay(QWidget):
             x, y = math.cos(pt["a"]) * r * pt["r"] * 1.4, math.sin(pt["a"]) * r * pt["r"] * 1.4
             p.drawEllipse(QPointF(x, y), pt["s"], pt["s"])
 
-        # 6. wave (listening uses real level only; otherwise a flat baseline)
+        # 6. waveform and audio-reactive equalizer
         if c["wave"] > 0.05:
             if self.state == OrbState.LISTENING:
                 amp = (self.audio_level or 0.0) * 0.45 * r
-            else:  # SPEAKING: decorative state animation
-                amp = 0.22 * r * (0.6 + 0.4 * math.sin(self._phase * 3.1))
+            elif self.state == OrbState.SPEAKING:
+                # This level comes from the actual audio blocks sent to speakers.
+                amp = r * (0.07 + 0.68 * (self.audio_level or 0.0))
+            else:
+                amp = 0.08 * r
             wp = QPainterPath(); n = 40
             for i in range(n + 1):
                 t = i / n; x = (t - 0.5) * r * 1.3
@@ -295,6 +298,24 @@ class OrbOverlay(QWidget):
             wc = QColor(255, 255, 255); wc.setAlphaF(0.85 * c["wave"])
             p.setPen(QPen(wc, max(1.5, r / 30), Qt.SolidLine, Qt.RoundCap)); p.setBrush(Qt.NoBrush)
             p.drawPath(wp)
+
+            if self.state == OrbState.SPEAKING:
+                energy = self.audio_level or 0.0
+                bar_count = 9
+                bar_width = max(2.0, r * 0.075)
+                gap = bar_width * 0.48
+                total_width = bar_count * bar_width + (bar_count - 1) * gap
+                for index in range(bar_count):
+                    position = (index - (bar_count - 1) / 2) / ((bar_count - 1) / 2)
+                    envelope = 0.22 + 0.78 * (1.0 - abs(position))
+                    carrier = 0.35 + 0.65 * abs(math.sin(self._phase * 10.0 + index * 0.72))
+                    height = r * (0.035 + energy * envelope * carrier * 0.42)
+                    x = -total_width / 2 + index * (bar_width + gap)
+                    bar = QRectF(x, r * 0.53 - height, bar_width, height)
+                    p.setPen(Qt.NoPen)
+                    bar_color = QColor(255, 255, 255, int(210 * c["wave"]))
+                    p.setBrush(bar_color)
+                    p.drawRoundedRect(bar, bar_width / 2, bar_width / 2)
 
         # 7. glass highlight
         hl = QLinearGradient(QPointF(-r * 0.5, -r * 0.9), QPointF(0, -r * 0.2))

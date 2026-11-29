@@ -515,8 +515,8 @@ class Dashboard(QMainWindow):
         self.orb_enable_checkbox = QCheckBox("Enable Orb"); self.orb_enable_checkbox.setChecked(self.orb_prefs.enabled)
         self.orb_start_checkbox = QCheckBox("Show Orb when ALICE starts")
         self.orb_start_checkbox.setChecked(self.orb_prefs.start_with_alice)
-        self.orb_unload_checkbox = QCheckBox("Unload the model when the Orb is hidden or powered off")
-        self.orb_unload_checkbox.setChecked(self.ui_settings.value("unload_on_hide", True, type=bool))
+        self.orb_unload_checkbox = QCheckBox("Unload the model when the Orb is hidden")
+        self.orb_unload_checkbox.setChecked(self.ui_settings.value("unload_on_hide", False, type=bool))
         self.orb_size_slider = self._slider(64, 240, self.orb_prefs.size)
         self.orb_opacity_slider = self._slider(30, 100, int(self.orb_prefs.opacity * 100))
         self.orb_intensity_slider = self._slider(0, 100, int(self.orb_prefs.intensity * 100))
@@ -930,15 +930,10 @@ class Dashboard(QMainWindow):
         def run() -> None:
             try:
                 self._suspend_wake_word_for_speech()
-                while not self._stream_tts_cancel.is_set():
-                    try:
-                        chunk = self._stream_tts_queue.get(timeout=0.2)
-                    except queue.Empty:
-                        continue
-                    if chunk is None:
-                        break
-                    if not self._stream_tts_cancel.is_set():
-                        self.voice_pipeline.speak(chunk)
+                if not self._stream_tts_cancel.is_set():
+                    self.voice_pipeline.speak_stream(
+                        self._stream_tts_queue, self._stream_tts_cancel
+                    )
             finally:
                 self._speech_done.emit()
 
@@ -1255,14 +1250,23 @@ class Dashboard(QMainWindow):
         QApplication.quit()
 
     def closeEvent(self, event) -> None:
-        if not self._really_exit and self.config.startup.minimize_to_tray and self.tray_icon:
+        orb_is_running = bool(
+            getattr(self, "orb_overlay", None) and self.orb_overlay.isVisible()
+        )
+        tray_requested = bool(
+            self.config.startup.minimize_to_tray and self.tray_icon
+        )
+        # A visible floating Orb is an independent background surface. Closing
+        # the dashboard hides only this window and leaves the Orb/runtime alive.
+        if not self._really_exit and (orb_is_running or tray_requested):
             self.hide()
-            self.tray_icon.showMessage(
-                "ALICE is still running",
-                "Use the ALICE tray icon to reopen the dashboard or exit.",
-                QSystemTrayIcon.Information,
-                2500,
-            )
+            if self.tray_icon:
+                self.tray_icon.showMessage(
+                    "ALICE is still running",
+                    "Open the ALICE Orb or system-tray icon to return to the dashboard or exit.",
+                    QSystemTrayIcon.Information,
+                    2500,
+                )
             event.ignore()
             return
         if self._voice_recording:

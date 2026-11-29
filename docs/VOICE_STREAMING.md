@@ -4,14 +4,14 @@
 
 - Live partial transcription: while the microphone is open, ALICE repeatedly transcribes a bounded, overlapping recent audio window with the existing Faster-Whisper model and updates the editable composer. These are revisable hypotheses; the complete recording is still transcribed at the end and remains authoritative.
 - Natural barge-in: while ALICE speaks, a separate 16 kHz microphone stream runs Silero VAD. Sustained speech detection stops current playback and opens the existing microphone pipeline so the user can speak. The dashboard then switches to its normal recording state.
-- Streaming answers: informational/chat prompts use LM Studio's existing streaming endpoint. Text deltas update one live chat bubble. When voice replies are enabled, completed sentence chunks are sent to the existing local TTS pipeline while later text is still being generated.
+- Streaming answers: informational/chat prompts use LM Studio's existing streaming endpoint. Text deltas update one live chat bubble. When voice replies are enabled, ALICE waits for two synthesized sentences, then plays them through one continuously open audio stream while a producer keeps the two-segment audio buffer filled with the next sentences.
 - Desktop actions remain on the existing planner/tool path. Explicit open/create/search/move/delete requests are not sent through the no-tools streaming path. Permission checks and action verification remain in place.
 
 ## Important limitations
 
 - Faster-Whisper is not a native streaming recognizer. Live text is a rolling-window approximation, not stable token-by-token recognition. It can revise words and the final transcript can differ.
 - Streaming response mode is used for common informational/chat intents. Explicit desktop actions continue to use the existing tool/planner path so streaming cannot bypass tool permissions.
-- Sentence-level TTS is incremental, but each sentence is synthesized as a separate local TTS request; it is not a continuous neural audio stream.
+- TTS is still synthesized sentence by sentence by the local Kokoro/Piper engines, not by a single continuous neural decoder. The two-segment prefetch queue and persistent output stream remove most sentence-boundary device-start pauses; Windows SAPI remains a compatibility fallback and may have audible gaps.
 - Barge-in uses VAD, not acoustic echo cancellation. Loudspeaker playback can sometimes be mistaken for user speech. Headphones can reduce false interruptions. The monitor is best-effort and falls back to ordinary click-to-talk if the input device or VAD is unavailable.
 - A canceled Python async task may not forcibly stop an already-running synchronous network read inside a worker thread. The UI stops accepting/displaying the canceled response, but the local inference server may finish its in-flight generation.
 
@@ -47,5 +47,8 @@ Then perform hardware tests on Windows with LM Studio and a real microphone/spea
 6. Say "open Notepad" and confirm the app opens; say "create a folder named ALICE Voice Test on my Desktop" and verify the folder exists.
 7. Test a denied permission, missing application, invalid path, disconnected LM Studio, and microphone unavailable case. ALICE must report failure rather than claim success.
 8. Confirm the Orb, model power/ejection, wake word, and normal typed chat still work.
+9. Confirm closing the dashboard leaves a visible Orb running; hiding the Orb does not unload the model by default.
+10. Say "Alice stop" and "Alice turn off"; verify playback/listening stop, the model unloads, the local LM Studio server stops, and the Orb returns to OFF. Confirm an ordinary sentence mentioning shutdown does not trigger this action.
+11. While speaking, confirm the Orb core pulse and equalizer bars respond to real output amplitude and settle when playback ends.
 
 Do not claim real microphone, speaker, or application launch tests passed based only on mocked tests or GitHub Actions.

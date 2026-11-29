@@ -24,6 +24,7 @@ class VoicePipeline:
         self.config = config
         self.listening = False
         self.speaking = False
+        self.output_audio_level = 0.0
         self.wake_word_active = False
         self.mic_muted = bool(config.voice.mute) if config else False
         self._stream = None
@@ -354,11 +355,40 @@ class VoicePipeline:
             self._stop_interrupt_monitor()
             self.speaking = False
 
+    def speak_stream(self, text_queue, cancel_event) -> None:
+        """Play a streamed answer using the TTS engine's two-segment audio buffer."""
+        with self._tts_lock:
+            if self.speaking:
+                logger.debug("Ignoring overlapping streamed speech request")
+                return
+            self.speaking = True
+        self.output_audio_level = 0.0
+        try:
+            from alice.voice.tts import LocalTTS
+            if self._tts is None:
+                self._tts = LocalTTS(self.config)
+            self._start_interrupt_monitor()
+            self._tts.speak_stream(
+                text_queue,
+                cancel_event,
+                on_level=lambda level: setattr(
+                    self, "output_audio_level", max(0.0, min(1.0, float(level)))
+                ),
+            )
+        except Exception as exc:
+            self.last_error = str(exc)
+            logger.exception("Streamed text-to-speech failed")
+        finally:
+            self._stop_interrupt_monitor()
+            self.output_audio_level = 0.0
+            self.speaking = False
+
     def stop_speaking(self) -> None:
         self._stop_interrupt_monitor()
         if self._tts is not None:
             self._tts.stop()
         self.speaking = False
+        self.output_audio_level = 0.0
 
     def set_wake_word(self, wake_word: str) -> bool:
         self.config.voice.wake_word = str(wake_word).strip()

@@ -47,6 +47,8 @@ _FILLER = {"alice", "hey", "ok", "okay", "please", "now", "the", "a", "just", "c
 
 # (normalized phrase, explicit_eject)
 _SHUTDOWN_PHRASES: dict[str, bool] = {
+    "stop": False,
+    "alice stop": False,
     "turn off": False,
     "turn off alice": False,
     "turn alice off": False,
@@ -282,4 +284,21 @@ class ModelLifecycle:
                                 "Could not confirm the active request had stopped; model was left loaded safely.",
                             )
                             return False
-            return self.eject(explicit=explicit_eject)
+            unloaded = self.eject(explicit=explicit_eject)
+            if not unloaded:
+                return False
+            if explicit_eject:
+                stop_runtime = getattr(self.adapter, "stop_runtime", None)
+                if callable(stop_runtime):
+                    try:
+                        stopped = bool(stop_runtime(stop_server=True))
+                    except TypeError:
+                        # Older/test adapters may expose the original no-argument API.
+                        stopped = bool(stop_runtime())
+                    if not stopped:
+                        raise RuntimeError(
+                            getattr(self.adapter, "last_error", None)
+                            or "The model was unloaded, but the LM Studio server could not be stopped."
+                        )
+                    self._set(PowerState.OFF, "Model unloaded and LM Studio server stopped")
+            return True

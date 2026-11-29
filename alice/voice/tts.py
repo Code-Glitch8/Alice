@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import queue
 import subprocess
 import tempfile
 import threading
@@ -46,6 +47,7 @@ class LocalTTS:
         self._speaking = False
         self._sapi_engine = None
         self._process: Optional[subprocess.Popen] = None
+        self._output_stream = None
         self.last_error: Optional[str] = None
 
     async def speak(self, text: str) -> None:
@@ -168,6 +170,233 @@ class LocalTTS:
         # Keep the samples in memory; no temporary audio files are created.
         sd.play(samples, int(sample_rate), blocking=True)
 
+
+    def _prepare_stream_segment(self, text: str, disabled_engines: set[str]) -> Dict[str, Any]:
+        """Synthesize one sentence without playing it."""
+        import numpy as np
+
+        if "kokoro" not in disabled_engines:
+            try:
+                kokoro = self._get_kokoro()
+                voice_name = str(getattr(self.config.voice, "tts_voice", "af_heart") or "af_heart")
+                language = str(getattr(self.config.voice, "tts_language", "en-us") or "en-us")
+                available = kokoro.get_voices()
+                if voice_name not in available:
+                    raise ValueError(f"Kokoro voice '{voice_name}' is unavailable for streaming.")
+                speed = max(0.5, min(2.0, float(self.config.voice.tts_rate) / 150.0))
+                audio, sample_rate = kokoro.create(text, voice=voice_name, speed=speed, lang=language)
+                samples = np.asarray(audio, dtype=np.float32).reshape(-1, 1)
+                if samples.size == 0:
+                    raise RuntimeError("Kokoro returned empty audio.")
+                self.engine = "kokoro"
+                return {"text": text, "samples": np.ascontiguousarray(samples), "sample_rate": int(sample_rate)}
+            except Exception as exc:
+                disabled_engines.add("kokoro")
+                logger.warning("Kokoro streaming synthesis unavailable: %s", exc)
+
+        if "piper" not in disabled_engines:
+            wav_path = None
+            try:
+                model_path = self._find_piper_model()
+                if model_path is None:
+                    raise RuntimeError("No Piper voice is installed.")
+                from piper import PiperVoice
+                voice = PiperVoice.load(str(model_path))
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+                    wav_path = handle.name
+                with wave.open(wav_path, "wb") as output:
+                    voice.synthesize_wav(text, output)
+                with wave.open(wav_path, "rb") as source:
+                    channels = source.getnchannels()
+                    sample_rate = source.getframerate()
+                    width = source.getsampwidth()
+                    frames = source.readframes(source.getnframes())
+                if width == 2:
+                    samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+                elif width == 4:
+                    samples = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+                else:
+                    raise RuntimeError(f"Unsupported Piper sample width: {width}")
+                samples = samples.reshape(-1, channels)
+                if samples.size == 0:
+                    raise RuntimeError("Piper returned empty audio.")
+                self.engine = "piper"
+                return {"text": text, "samples": np.ascontiguousarray(samples), "sample_rate": int(sample_rate)}
+            except Exception as exc:
+                disabled_engines.add("piper")
+                logger.warning("Piper streaming synthesis unavailable: %s", exc)
+            finally:
+                if wav_path:
+                    try:
+                        os.unlink(wav_path)
+                    except OSError:
+                        pass
+        return {"text": text, "sapi": True}
+
+    def speak_stream(self, text_queue, cancel_event, on_level=None) -> None:
+        """Play queued sentences with two synthesized segments kept ahead."""
+        with self._speaking_lock:
+            if self._speaking:
+                logger.warning("TTS is already speaking; ignoring overlapping stream")
+                return
+            self._speaking = True
+        try:
+            self._speak_stream_sync(text_queue, cancel_event, on_level=on_level)
+        finally:
+            with self._speaking_lock:
+                self._speaking = False
+            if on_level:
+                try:
+                    on_level(0.0)
+                except Exception:
+                    logger.debug("Could not reset streamed audio level", exc_info=True)
+
+    def _speak_stream_sync(self, text_queue, cancel_event, on_level=None) -> None:
+        import numpy as np
+        import sounddevice as sd
+
+        prepared = queue.Queue(maxsize=2)
+        initial_buffer_ready = threading.Event()
+        disabled_engines: set[str] = set()
+
+        def put_prepared(item) -> bool:
+            while not cancel_event.is_set():
+                try:
+                    prepared.put(item, timeout=0.1)
+                    return True
+                except queue.Full:
+                    continue
+            return False
+
+        def produce_audio() -> None:
+            generated = 0
+            try:
+                while not cancel_event.is_set():
+                    try:
+                        sentence = text_queue.get(timeout=0.1)
+                    except queue.Empty:
+                        continue
+                    if sentence is None:
+                        break
+                    sentence = str(sentence or "").strip()
+                    if not sentence:
+                        continue
+                    item = self._prepare_stream_segment(sentence, disabled_engines)
+                    if not put_prepared(item):
+                        break
+                    generated += 1
+                    if generated >= 2:
+                        initial_buffer_ready.set()
+            except Exception:
+                logger.exception("Streamed speech synthesis failed")
+            finally:
+                initial_buffer_ready.set()
+                put_prepared(None)
+
+        producer = threading.Thread(target=produce_audio, name="ALICE-TTS-Prefetch", daemon=True)
+        producer.start()
+        output = None
+        output_format = None
+
+        def close_output() -> None:
+            nonlocal output, output_format
+            if output is not None:
+                try:
+                    output.stop()
+                except Exception:
+                    pass
+                try:
+                    output.close()
+                except Exception:
+                    logger.debug("Could not close streamed audio output", exc_info=True)
+            output = None
+            output_format = None
+            self._output_stream = None
+
+        try:
+            while not initial_buffer_ready.wait(0.1):
+                if cancel_event.is_set():
+                    return
+            while not cancel_event.is_set():
+                try:
+                    item = prepared.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if item is None:
+                    break
+                if item.get("sapi"):
+                    close_output()
+                    try:
+                        self._speak_sapi(item["text"])
+                    except Exception as exc:
+                        self.last_error = str(exc)
+                        logger.warning("Windows SAPI streamed fallback failed: %s", exc)
+                    continue
+
+                samples = np.asarray(item["samples"], dtype=np.float32)
+                if samples.ndim == 1:
+                    samples = samples.reshape(-1, 1)
+                if samples.size == 0:
+                    continue
+                sample_rate = int(item["sample_rate"])
+                channels = int(samples.shape[1])
+                signature = (sample_rate, channels)
+                if output is None or output_format != signature:
+                    close_output()
+                    try:
+                        output = sd.OutputStream(samplerate=sample_rate, channels=channels, dtype="float32", blocksize=0)
+                        output.start()
+                        self._output_stream = output
+                        output_format = signature
+                    except Exception as exc:
+                        output = None
+                        output_format = None
+                        self.last_error = str(exc)
+                        logger.warning("Continuous audio output unavailable: %s", exc)
+                        try:
+                            self._speak_sapi(item["text"])
+                        except Exception:
+                            logger.exception("Speech fallback failed")
+                        continue
+
+                block_frames = max(1, int(sample_rate * 0.05))
+                for offset in range(0, samples.shape[0], block_frames):
+                    if cancel_event.is_set():
+                        break
+                    block = np.ascontiguousarray(samples[offset:offset + block_frames])
+                    try:
+                        output.write(block)
+                    except Exception as exc:
+                        if cancel_event.is_set():
+                            break
+                        self.last_error = str(exc)
+                        logger.warning("Audio stream write failed: %s", exc)
+                        close_output()
+                        try:
+                            self._speak_sapi(item["text"])
+                        except Exception:
+                            logger.exception("Speech fallback failed")
+                        break
+                    if on_level:
+                        try:
+                            rms = float(np.sqrt(np.mean(np.square(block))))
+                            on_level(min(1.0, rms * 5.5))
+                        except Exception:
+                            logger.debug("Audio level callback failed", exc_info=True)
+                if on_level and not cancel_event.is_set():
+                    try:
+                        on_level(0.0)
+                    except Exception:
+                        pass
+        finally:
+            close_output()
+            if cancel_event.is_set():
+                try:
+                    sd.stop()
+                except Exception:
+                    pass
+            producer.join(timeout=1.0)
+
     def _find_piper_model(self) -> Optional[Path]:
         configured = str(getattr(self.config.voice, "tts_model_path", "") or "").strip()
         candidates: list[Path] = []
@@ -262,6 +491,12 @@ class LocalTTS:
             sd.stop()
         except Exception:
             logger.debug("Could not stop sounddevice playback", exc_info=True)
+        stream = self._output_stream
+        if stream is not None:
+            try:
+                stream.abort()
+            except Exception:
+                logger.debug("Could not abort continuous audio output", exc_info=True)
         if self._sapi_engine is not None:
             try:
                 self._sapi_engine.stop()
