@@ -188,13 +188,23 @@ class VoicePipeline:
             base_threshold = float(getattr(self.config.voice, "auto_stop_rms_threshold", 0.006))
             threshold = max(base_threshold, self._noise_floor_rms * 2.5)
             # Brief noise-floor calibration; audio stays buffered so first words are retained.
+            # Strong voice energy is still detected during calibration so a short first
+            # utterance cannot be mistaken for background noise.
             if elapsed < 0.30 and not self._speech_detected:
-                self._noise_floor_rms = self._noise_floor_rms * 0.9 + min(rms, 0.1) * 0.1
+                if rms >= max(base_threshold * 1.5, self._noise_floor_rms * 2.5):
+                    self._speech_detected = True
+                    self._last_voice_at = now
+                else:
+                    self._noise_floor_rms = (
+                        self._noise_floor_rms * 0.9 + min(rms, 0.004) * 0.1
+                    )
             elif rms >= threshold:
                 self._speech_detected = True
                 self._last_voice_at = now
             elif not self._speech_detected:
-                self._noise_floor_rms = self._noise_floor_rms * 0.98 + min(rms, 0.1) * 0.02
+                self._noise_floor_rms = (
+                    self._noise_floor_rms * 0.98 + min(rms, 0.004) * 0.02
+                )
 
     def get_silence_duration_ms(self) -> Optional[int]:
         """Return silence elapsed since the last voice, or None until speech begins."""

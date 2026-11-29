@@ -53,3 +53,9 @@ Then perform hardware tests on Windows with LM Studio and a real microphone/spea
 11. While speaking, confirm the Orb core pulse and equalizer bars respond to real output amplitude and settle when playback ends.
 
 Do not claim real microphone, speaker, or application launch tests passed based only on mocked tests or GitHub Actions.
+
+## Hands-free capture and OMEN key
+
+- Saying the configured wake phrase starts microphone capture automatically. The same capture path is used by the manual microphone button and wake-phrase activation.
+- ALICE waits until speech has actually been detected, then automatically stops and submits the recording after 2.5 seconds of silence. Leading silence alone does not stop a recording.
+- The HP OMEN hardware event is handled separately from voice activation: while ALICE is running in the background, pressing the OMEN key restores the dashboard. A fully exited ALICE process cannot receive hardware events; enable Windows sign-in startup and keep ALICE in the tray to make the key available after sign-in.

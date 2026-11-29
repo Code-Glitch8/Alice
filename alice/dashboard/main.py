@@ -750,6 +750,7 @@ class Dashboard(QMainWindow):
 
     def force_stop_voice(self) -> None:
         """Stop an active recording without transcribing (used by Power Off)."""
+        self._auto_stop_timer.stop()
         if self._voice_recording:
             try:
                 self.voice_pipeline.stop_listening()
@@ -903,8 +904,14 @@ class Dashboard(QMainWindow):
             return
         self._voice_recording = True
         self.voice_recording_changed.emit(True)
-        self.composer.set_recording(True, "Listening — you interrupted ALICE. Click stop to send.")
+        timeout_seconds = max(
+            1.0, float(getattr(self.config.voice, "auto_stop_silence_ms", 2500)) / 1000.0
+        )
+        self.composer.set_recording(
+            True, f"Listening — automatically sends after {timeout_seconds:.1f}s of silence"
+        )
         self.status_label.setText("Listening…")
+        self._auto_stop_timer.start()
         self._update_mic_chip()
 
     def _on_speech_finished(self) -> None:

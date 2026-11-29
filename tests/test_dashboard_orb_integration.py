@@ -322,6 +322,23 @@ def test_wake_phrase_command_is_forwarded_without_a_second_recording(env):
     assert dash.voice_pipeline.starts == 0
 
 
+
+def test_wake_word_activation_starts_auto_stop_recording(env):
+    dash, _, _ = env()
+    dash._activate_voice()
+    assert dash._voice_recording is True
+    assert dash.voice_pipeline.listening is True
+    assert dash._auto_stop_timer.isActive()
+
+
+def test_barge_in_recording_uses_auto_stop_timer(env):
+    dash, _, _ = env()
+    dash.voice_pipeline.start_listening()
+    dash._on_voice_interrupted()
+    assert dash._voice_recording is True
+    assert dash._auto_stop_timer.isActive()
+
+
 def test_manual_recording_auto_stops_after_silence_and_submits(env):
     adapter = FakeAdapter()
     dash, worker, _ = env(adapter)
