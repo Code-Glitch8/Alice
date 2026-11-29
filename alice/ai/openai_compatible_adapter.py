@@ -47,7 +47,8 @@ class OpenAICompatibleAdapter(AIProvider):
         self.last_error: Optional[str] = None
         self.last_activity = time.time()
         self._model_cache: List[Dict[str, Any]] = []
-        self._validate_base_url()
+        # Defer connection validation until the provider is tested/started so a
+        # missing or mistyped URL does not crash the dashboard at construction.
 
     def _validate_base_url(self) -> None:
         parsed = urlparse(self.base_url)
@@ -70,6 +71,7 @@ class OpenAICompatibleAdapter(AIProvider):
 
     def _request(self, method: str, path: str, payload: Optional[dict] = None,
                  timeout: Optional[int] = None) -> Any:
+        self._validate_base_url()
         if not self.base_url:
             raise OpenAICompatibleError("API Base URL is empty.")
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
