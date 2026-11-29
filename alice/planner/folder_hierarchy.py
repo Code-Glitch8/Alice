@@ -25,31 +25,31 @@ def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
         return None
 
     pattern = re.compile(
-        r"\\b(?:create|make)\\s+(?:a\\s+)?folder\\s+(?:named|called)\\s+"
+        r"\b(?:create|make)\s+(?:a\s+)?folder\s+(?:named|called)\s+"
         r"(?P<root>.+?)"
-        r"(?P<location>\\s+(?:on|in)\\s+(?:my\\s+)?(?:desktop|documents|downloads))?"
-        r"\\s+(?:and\\s+)?inside(?:\\s+of)?\\s+"
-        r"(?:it|that\\s+folder|the\\s+new\\s+folder|the\\s+folder)"
-        r"\\s*(?:,?\\s*(?:there\\s+(?:should|must|need(?:s)?\\s+to|will)\\s+be)\\s*)?"
-        r"(?:(?:exactly|a\\s+total\\s+of)\\s+)?"
-        r"(?P<count>\\d+|one|two|three|four|five|six|seven|eight|nine|ten)?\\s*"
-        r"(?:new\\s+)?(?:sub)?folders?\\s*(?:named|called)?\\s*[:\\-]\\s*"
-        r"(?P<names>.+?)\\s*[.!?]*$",
+        r"(?P<location>\s+(?:on|in)\s+(?:my\s+)?(?:desktop|documents|downloads))?"
+        r"\s+(?:and\s+)?inside(?:\s+of)?\s+"
+        r"(?:it|that\s+folder|the\s+new\s+folder|the\s+folder)"
+        r"\s*(?:,?\s*(?:there\s+(?:should|must|need(?:s)?\s+to|will)\s+be)\s*)?"
+        r"(?:(?:exactly|a\s+total\s+of)\s+)?"
+        r"(?P<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten)?\s*"
+        r"(?:new\s+)?(?:sub)?folders?\s*(?:named|called)?\s*[:\-]\s*"
+        r"(?P<names>.+?)\s*[.!?]*$",
         re.IGNORECASE | re.DOTALL,
     )
     match = pattern.search(intent.strip())
     if not match:
         return None
 
-    root_name = match.group("root").strip().strip("\\\"' ,;.")
+    root_name = match.group("root").strip().strip("\"' ,;.")
     names_text = match.group("names").strip().strip(" ,;.")
     if not root_name or not names_text:
         return None
 
     names = []
-    for item in re.split(r"\\s*,\\s*|\\s+(?:and|or)\\s+|\\s*&\\s*", names_text, flags=re.IGNORECASE):
-        name = re.sub(r"^\\s*(?:and|or)\\s+", "", item, flags=re.IGNORECASE)
-        name = name.strip().strip("\\\"' ")
+    for item in re.split(r"\s*,\s*|\s+(?:and|or)\s+|\s*&\s*", names_text, flags=re.IGNORECASE):
+        name = re.sub(r"^\s*(?:and|or)\s+", "", item, flags=re.IGNORECASE)
+        name = name.strip().strip("\"' ")
         if name:
             names.append(name)
 
