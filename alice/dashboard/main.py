@@ -82,6 +82,8 @@ class APIProbeWorker(QThread):
             )
         except Exception as exc:
             self.result_ready.emit(False, str(exc))
+        finally:
+            self.api_key = ""
 
 
 class GpuSampler(QObject):
