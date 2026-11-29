@@ -154,6 +154,27 @@ def test_stream_tts_prefetches_two_segments_and_reuses_one_output_stream(tmp_pat
     assert played[:2] == [0.1, 0.1]
     assert 0.2 in played and 0.3 in played
 
+
+
+def test_single_utterance_speech_uses_audio_level_stream(tmp_path):
+    import asyncio
+
+    tts = _make_tts(tmp_path)
+    received = []
+    levels = []
+
+    def fake_stream(sentence_queue, cancel_event, on_level=None):
+        received.append(sentence_queue.get_nowait())
+        assert sentence_queue.get_nowait() is None
+        assert not cancel_event.is_set()
+        on_level(0.6)
+
+    tts.speak_stream = fake_stream
+    asyncio.run(tts.speak("A single spoken response", on_level=levels.append))
+
+    assert received == ["A single spoken response"]
+    assert levels == [0.6]
+
 def test_tts_uses_sapi_as_last_resort(tmp_path):
     tts = _make_tts(tmp_path)
     calls = []

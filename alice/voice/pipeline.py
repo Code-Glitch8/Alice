@@ -342,17 +342,24 @@ class VoicePipeline:
                 logger.debug("Ignoring overlapping speech request")
                 return
             self.speaking = True
+        self.output_audio_level = 0.0
         try:
             from alice.voice.tts import LocalTTS
             if self._tts is None:
                 self._tts = LocalTTS(self.config)
             self._start_interrupt_monitor()
-            asyncio.run(self._tts.speak(text))
+            asyncio.run(self._tts.speak(
+                text,
+                on_level=lambda level: setattr(
+                    self, "output_audio_level", max(0.0, min(1.0, float(level)))
+                ),
+            ))
         except Exception as exc:
             self.last_error = str(exc)
             logger.exception("Text-to-speech failed")
         finally:
             self._stop_interrupt_monitor()
+            self.output_audio_level = 0.0
             self.speaking = False
 
     def speak_stream(self, text_queue, cancel_event) -> None:

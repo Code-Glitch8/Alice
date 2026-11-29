@@ -48,22 +48,21 @@ class LocalTTS:
         self._sapi_engine = None
         self._process: Optional[subprocess.Popen] = None
         self._output_stream = None
+        self._active_cancel_event: Optional[threading.Event] = None
         self.last_error: Optional[str] = None
 
-    async def speak(self, text: str) -> None:
+    async def speak(self, text: str, on_level=None) -> None:
+        """Speak one utterance through the same audio-level-aware output path."""
         text = str(text or "").strip()
         if not text:
             return
-        with self._speaking_lock:
-            if self._speaking:
-                logger.warning("TTS is already speaking; ignoring overlapping request")
-                return
-            self._speaking = True
-        try:
-            await asyncio.to_thread(self._speak_sync, text)
-        finally:
-            with self._speaking_lock:
-                self._speaking = False
+        sentences = queue.Queue()
+        sentences.put(text)
+        sentences.put(None)
+        cancel_event = threading.Event()
+        await asyncio.to_thread(
+            self.speak_stream, sentences, cancel_event, on_level
+        )
 
     def _speak_sync(self, text: str) -> None:
         failures: list[str] = []
@@ -240,11 +239,14 @@ class LocalTTS:
                 logger.warning("TTS is already speaking; ignoring overlapping stream")
                 return
             self._speaking = True
+            self._active_cancel_event = cancel_event
         try:
             self._speak_stream_sync(text_queue, cancel_event, on_level=on_level)
         finally:
             with self._speaking_lock:
                 self._speaking = False
+                if self._active_cancel_event is cancel_event:
+                    self._active_cancel_event = None
             if on_level:
                 try:
                     on_level(0.0)
@@ -486,6 +488,9 @@ class LocalTTS:
                 pythoncom.CoUninitialize()
 
     def stop(self) -> None:
+        cancel_event = self._active_cancel_event
+        if cancel_event is not None:
+            cancel_event.set()
         try:
             import sounddevice as sd
             sd.stop()
