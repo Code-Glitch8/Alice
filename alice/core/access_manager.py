@@ -95,6 +95,8 @@ class ComputerAccessManager:
             "get_app_status": "allow_app_control",
             "list_installed_apps": "allow_app_control",
             "list_running_apps": "allow_app_control",
+            "inspect_active_window": "allow_app_control",
+            "click_ui_element": "allow_app_control",
             "type_text": "allow_app_control",
             "keyboard_shortcut": "allow_app_control",
             "mouse_move": "allow_app_control",
