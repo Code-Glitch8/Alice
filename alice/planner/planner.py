@@ -3,7 +3,7 @@
 AI-Driven Task Planner for ALICE.
 
 This is the PRIMARY planner. It uses LLM-driven planning with fallback to
-the legacy pattern-based planner when AI planning is unavailable.
+the legacy pattern-based planner when AI planning is not available.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from alice.planner.legacy_planner import (
     TaskStep,
     TaskPlanner as LegacyTaskPlanner,
 )
+from alice.planner.folder_hierarchy import normalize_folder_hierarchy_intent
 
 logger = logging.getLogger(__name__)
 
@@ -75,24 +76,34 @@ class TaskPlanner:
             )
             logger.debug("AI Planner initialized")
 
-        # Initialize legacy planner for fallback
+        # Initialize legacy planner for deterministic, well-tested operations
         self.legacy_planner = LegacyTaskPlanner(tool_registry)
 
         # Track which planner was last used
         self._last_used = "legacy"
+        self.steps: List[TaskStep] = []
+        self._steps: List[TaskStep] = []
 
     def plan(self, user_intent: str) -> List[TaskStep]:
         """
         Generate a plan for the user intent.
 
-        Uses AI planning as primary, with legacy fallback.
-
-        Args:
-            user_intent: Natural language request from user
-
-        Returns:
-            List of TaskStep objects to execute
+        Explicit folder-tree requests are normalized and routed through the
+        deterministic hierarchy parser before AI planning. This prevents an
+        LLM from silently reducing a requested tree to only its root folder.
+        Other requests continue through the existing AI-first flow.
         """
+        normalized_hierarchy = normalize_folder_hierarchy_intent(user_intent)
+        if normalized_hierarchy:
+            hierarchy_steps = self.legacy_planner._plan_create_hierarchy(
+                normalized_hierarchy
+            )
+            if hierarchy_steps:
+                self._last_used = "deterministic-folder-hierarchy"
+                self.steps = hierarchy_steps
+                self._steps = hierarchy_steps
+                return hierarchy_steps
+
         # Try AI planning first if enabled and available
         if self.use_ai_planning and self.ai_planner is not None:
             try:
@@ -100,13 +111,18 @@ class TaskPlanner:
                 if ai_steps:
                     self._last_used = "ai"
                     # Convert AI PlanStep to Legacy TaskStep
-                    return self._convert_ai_steps(ai_steps)
+                    converted = self._convert_ai_steps(ai_steps)
+                    self.steps = converted
+                    self._steps = converted
+                    return converted
             except Exception as e:
                 logger.warning(f"AI planning failed: {e}")
 
         # Fall back to legacy planner (always available)
         self._last_used = "legacy"
-        return self.legacy_planner.plan(user_intent)
+        self.steps = self.legacy_planner.plan(user_intent)
+        self._steps = self.steps
+        return self.steps
 
     def _convert_ai_steps(self, ai_steps: List[Any]) -> List[TaskStep]:
         """Convert AI PlanStep objects to Legacy TaskStep objects."""
@@ -165,7 +181,7 @@ class TaskPlanner:
 
     def get_plan_summary(self) -> str:
         """Get a summary of the current plan."""
-        if not hasattr(self, "steps") or not self.steps:
+        if not self.steps:
             if self._last_used == "ai" and self.ai_planner:
                 # Return AI plan summary if available
                 return "AI-generated plan pending"
@@ -179,20 +195,19 @@ class TaskPlanner:
     @property
     def plan_steps(self) -> List[TaskStep]:
         """Get the current plan steps (compatibility property)."""
-        if hasattr(self, "_steps") and self._steps:
+        if self._steps:
             return self._steps
         return []
 
     def set_plan(self, steps: List[TaskStep]) -> None:
         """Set the current plan steps."""
         self._steps = steps
+        self.steps = steps
 
     def get_last_planner_used(self) -> str:
-        """Get which planner was used for the last plan."""
         return self._last_used
 
     def is_ai_planning_enabled(self) -> bool:
-        """Check if AI planning is enabled and available."""
         return self.use_ai_planning and self.ai_planner is not None
 
 
