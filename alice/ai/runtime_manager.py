@@ -63,7 +63,15 @@ class RuntimeManager:
                 if not started:
                     return False
                 self.runtime_running = True
-            requested = model_name or self.config.ai.model_name
+            provider_mode = str(getattr(self.config.ai, "provider_mode", "offline") or "offline").lower()
+            configured_model = (
+                getattr(self.config.ai, "api_model", "")
+                if provider_mode == "api"
+                else self.config.ai.model_name
+            )
+            requested = model_name or configured_model
+            if not str(requested or "").strip():
+                raise RuntimeError("No model ID is configured for the selected AI provider.")
             ok = await asyncio.to_thread(self.adapter.load_model, requested)
             if ok:
                 self.model_loaded = True
