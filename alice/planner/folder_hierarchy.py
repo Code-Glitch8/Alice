@@ -42,6 +42,18 @@ def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
         return None
 
     root_name = match.group("root").strip().strip("\"' ,;.")
+    location = (match.group("location") or "").strip()
+    # Some regex engines/inputs let the optional location suffix remain in
+    # the lazy root capture. Recover it before passing the request to the
+    # legacy parser, which uses that suffix to resolve Desktop/Documents/etc.
+    if not location:
+        suffix = re.search(
+            r"\\s+(?:on|in)\\s+(?:my\\s+)?(desktop|documents|downloads)\\s*$",
+            root_name, re.IGNORECASE,
+        )
+        if suffix:
+            location = suffix.group(0).strip()
+            root_name = root_name[:suffix.start()].strip()
     names_text = match.group("names").strip().strip(" ,;.")
     if not root_name or not names_text:
         return None
@@ -61,7 +73,6 @@ def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
     if expected_count is not None and expected_count != len(names):
         return None
 
-    location = (match.group("location") or "").strip()
     # The legacy parser recognizes this canonical "with folders named ... inside it"
     # form and already resolves Desktop/Documents/Downloads correctly.
     return (
