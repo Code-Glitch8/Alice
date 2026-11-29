@@ -87,7 +87,9 @@ class HotkeyService:
         self.event_callbacks.append(callback)
         logger.debug("Registered hotkey event callback")
 
-    def _process_event(self, event_id: Optional[int], event_data: Optional[int]) -> None:
+    def _process_event(
+        self, event_id: Optional[int], event_data: Optional[int], *, source: str = "wmi"
+    ) -> None:
         """Process a hardware event (thread-safe)."""
         current_time = time.time()
 
@@ -115,13 +117,16 @@ class HotkeyService:
             # Publish to EventBus for IPC communication
             if self.event_bus:
                 try:
-                    self.event_bus.publish("OMEN_KEY_PRESSED", {
+                    topic = (
+                        "VOICE_HOTKEY_PRESSED" if source == "keyboard" else "OMEN_KEY_PRESSED"
+                    )
+                    self.event_bus.publish(topic, {
                         "event_id": event_id,
                         "event_data": event_data,
-                        "source": "wmi",
+                        "source": source,
                         "timestamp": current_time
                     })
-                    logger.debug("Published OMEN_KEY_PRESSED to EventBus")
+                    logger.debug("Published %s to EventBus", topic)
                 except Exception as e:
                     logger.error(f"EventBus publish error: {e}")
 
@@ -284,7 +289,7 @@ class HotkeyService:
     def _on_keyboard_hotkey(self) -> None:
         """Handle fallback keyboard hotkey."""
         logger.info("Fallback keyboard hotkey triggered (Ctrl+Alt+A)")
-        self._process_event(self.omen_event_id, self.omen_event_data)
+        self._process_event(self.omen_event_id, self.omen_event_data, source="keyboard")
 
     def get_status(self) -> Dict[str, Any]:
         """Get service status."""

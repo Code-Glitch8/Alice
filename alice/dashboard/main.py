@@ -490,7 +490,7 @@ class Dashboard(QMainWindow):
         )
         self.wakeword_checkbox.setToolTip(
             "Wake-word monitoring requires a compatible local openWakeWord model. "
-            "The OMEN / configured keyboard shortcut can activate manual voice capture."
+            "The OMEN key opens ALICE. The configured keyboard shortcut starts voice capture."
         )
         self.shortcut_edit = QLineEdit(str(self.config.omen.fallback_shortcut))
 

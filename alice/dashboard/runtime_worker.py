@@ -52,6 +52,9 @@ class RuntimeWorker(QThread):
             self.runtime.event_bus.subscribe(
                 "OMEN_KEY_PRESSED", lambda _event: self.omen_key_activated.emit()
             )
+            self.runtime.event_bus.subscribe(
+                "VOICE_HOTKEY_PRESSED", lambda _event: self.hotkey_activated.emit()
+            )
             try:
                 connected = self.loop.run_until_complete(self.runtime.initialize())
                 detail = (
