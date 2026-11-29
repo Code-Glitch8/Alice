@@ -202,7 +202,8 @@ Only call tools when the user explicitly requests a computer action. For normal 
     async def ask(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         """Send one prompt to the configured local model."""
         if not self.initialized and not await self.initialize():
-            raise RuntimeError(self.ai_adapter.last_error or "LM Studio is unavailable")
+            provider_name = "API provider" if str(getattr(self.config.ai, "provider_mode", "offline")).lower() == "api" else "LM Studio"
+            raise RuntimeError(self.ai_adapter.last_error or f"{provider_name} is unavailable")
 
         sp = system_prompt or self.system_prompt
         return await self.runtime.chat([
@@ -228,7 +229,7 @@ Only call tools when the user explicitly requests a computer action. For normal 
             run = self.agent_orchestrator.finish_task(answer)
             status = str(run.get("status", "completed"))
             phase = "Completed" if status == "completed" else "Needs attention"
-            self._report_agent_progress(phase, answer)
+            self._report_agent_progress(phase, answer[:180])
             return answer
         except asyncio.CancelledError:
             self.agent_orchestrator.fail_task("The task was stopped before completion.")
@@ -1454,8 +1455,9 @@ Only call tools when the user explicitly requests a computer action. For normal 
         """Start the local runtime service; GUI wiring is a later integration phase."""
         self.running = asyncio.run(self.initialize())
         if not self.running:
-            raise RuntimeError(self.ai_adapter.last_error or "Could not initialize ALICE runtime")
-        logger.info("ALICE runtime initialized. The Qwen model remains unloaded until needed.")
+            provider_name = "API provider" if str(getattr(self.config.ai, "provider_mode", "offline")).lower() == "api" else "LM Studio"
+            raise RuntimeError(self.ai_adapter.last_error or f"Could not initialize {provider_name}")
+        logger.info("ALICE runtime initialized. The selected provider model remains unloaded until needed.")
 
     def shutdown(self) -> None:
         import asyncio
