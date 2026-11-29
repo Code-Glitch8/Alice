@@ -1915,6 +1915,60 @@ class ToolDispatcher:
 
 
 
+class RememberInformationTool(Tool):
+    """Store a non-sensitive fact only when the user explicitly asks ALICE to remember it."""
+
+    def __init__(self):
+        super().__init__(
+            "remember_information",
+            "Save an explicitly requested non-sensitive preference or fact to ALICE's local memory. Never store credentials or sensitive personal information.",
+            required_permission="A",
+        )
+
+    def execute(self, **kwargs) -> dict:
+        try:
+            from alice.core.config import Config
+            from alice.agent.memory import AgentMemory
+            config = Config.load()
+            memory = AgentMemory(
+                config.data_dir,
+                enabled=bool(getattr(config.privacy, "save_memory", True)),
+            )
+            return memory.remember(
+                kwargs.get("key", ""),
+                kwargs.get("value", ""),
+                kwargs.get("category", "general"),
+            )
+        except Exception as exc:
+            logger.exception("Could not save agent memory")
+            return {"status": "error", "error": str(exc)}
+
+
+class RecallInformationTool(Tool):
+    """Retrieve matching non-sensitive facts from ALICE's local memory."""
+
+    def __init__(self):
+        super().__init__(
+            "recall_information",
+            "Search ALICE's local memory for a relevant previously saved preference or fact.",
+            required_permission="A",
+        )
+
+    def execute(self, **kwargs) -> dict:
+        try:
+            from alice.core.config import Config
+            from alice.agent.memory import AgentMemory
+            config = Config.load()
+            memory = AgentMemory(
+                config.data_dir,
+                enabled=bool(getattr(config.privacy, "save_memory", True)),
+            )
+            return memory.recall(kwargs.get("query", ""), kwargs.get("limit", 5))
+        except Exception as exc:
+            logger.exception("Could not recall agent memory")
+            return {"status": "error", "error": str(exc), "memories": []}
+
+
 class InspectActiveWindowTool(Tool):
     """Read labels and control types from the currently focused Windows window."""
 
@@ -2073,6 +2127,10 @@ def create_default_tools() -> ToolRegistry:
     registry.register(CopyPasteTool())
     registry.register(GetClipboardTool())
     registry.register(SetClipboardTool())
+
+    # Explicit local memory tools (never store credentials or sensitive personal data)
+    registry.register(RememberInformationTool())
+    registry.register(RecallInformationTool())
 
     # Semantic Windows UI Automation (read-only inspection + approved clicks)
     registry.register(InspectActiveWindowTool())
