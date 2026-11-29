@@ -57,6 +57,8 @@ class VoiceConfig:
     voice_activity_detection: bool = True
     vad_threshold: float = 0.5
     vad_min_silence_ms: int = 220
+    auto_stop_silence_ms: int = 2500
+    auto_stop_rms_threshold: float = 0.006
 
 
 def get_windows_known_folder_path(folder_id: str) -> Optional[Path]:

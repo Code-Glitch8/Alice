@@ -129,6 +129,9 @@ class Dashboard(QMainWindow):
         self._stream_tts_active = False
         self._transcription_worker: TranscriptionWorker | None = None
         self._voice_recording = False
+        self._auto_stop_timer = QTimer(self)
+        self._auto_stop_timer.setInterval(100)
+        self._auto_stop_timer.timeout.connect(self._check_voice_silence)
         self._really_exit = False
         self._lm_connected: bool | None = None
         self.voice_gate: Callable[[], bool] = lambda: True
@@ -855,6 +858,8 @@ class Dashboard(QMainWindow):
         if hasattr(self.runtime_worker, "voice_diagnostics"):
             self.runtime_worker.voice_diagnostics.connect(self._on_voice_diagnostics)
         self.runtime_worker.hotkey_activated.connect(self._activate_voice)
+        if hasattr(self.runtime_worker, "omen_key_activated"):
+            self.runtime_worker.omen_key_activated.connect(self._on_omen_key_activated)
         if hasattr(self.runtime_worker, "wake_transcript"):
             self.runtime_worker.wake_transcript.connect(self._on_wake_word_transcript)
         self.runtime_worker.wake_word_paused.connect(self._begin_voice_recording)
@@ -1042,6 +1047,10 @@ class Dashboard(QMainWindow):
         if command is None and self.runtime_worker and self.voice_gate():
             self.runtime_worker.resume_wake_word()
 
+    def _on_omen_key_activated(self) -> None:
+        """Bring the existing background ALICE instance to the foreground."""
+        self.show_dashboard()
+
     def _activate_voice(self) -> None:
         if not self.voice_gate():
             return   # ALICE was powered off: hotkey/wake word must not start the mic
@@ -1057,13 +1066,34 @@ class Dashboard(QMainWindow):
             else:
                 self._begin_voice_recording()
             return
+        self._stop_voice_recording(automatic=False)
 
+    def _check_voice_silence(self) -> None:
+        """Automatically stop after the configured quiet period following speech."""
+        if not self._voice_recording or not self.voice_pipeline.listening:
+            self._auto_stop_timer.stop()
+            return
+        try:
+            silence_ms = self.voice_pipeline.get_silence_duration_ms()
+        except Exception:
+            logger.exception("Could not read microphone silence activity")
+            return
+        timeout_ms = max(1000, int(getattr(self.config.voice, "auto_stop_silence_ms", 2500)))
+        if silence_ms is not None and silence_ms >= timeout_ms:
+            self._stop_voice_recording(automatic=True)
+
+    def _stop_voice_recording(self, *, automatic: bool) -> None:
+        """Shared manual/automatic stop path: retain audio, transcribe, then submit."""
+        if not self._voice_recording:
+            return
+        self._auto_stop_timer.stop()
         try:
             self.voice_pipeline.stop_listening()
             self._voice_recording = False
             self.voice_recording_changed.emit(False)
             self.voice_button.setEnabled(False)
-            self.composer.set_recording(False, "Transcribing…")
+            message = "Silence detected — transcribing…" if automatic else "Transcribing…"
+            self.composer.set_recording(False, message)
             self.transcribing_changed.emit(True)
             self._transcription_worker = TranscriptionWorker(self.voice_pipeline, self)
             self._transcription_worker.completed.connect(self._on_transcription)
@@ -1075,7 +1105,7 @@ class Dashboard(QMainWindow):
             self.voice_recording_changed.emit(False)
             self.composer.set_recording(False)
             self.voice_button.setEnabled(True)
-            if self.runtime_worker:
+            if self.runtime_worker and self.voice_gate():
                 self.runtime_worker.resume_wake_word()
             self._on_runtime_error(f"Could not stop microphone: {exc}")
 
@@ -1086,9 +1116,13 @@ class Dashboard(QMainWindow):
                 raise RuntimeError("Unmute the microphone in Settings before recording.")
             self.voice_pipeline.start_listening()
             self._voice_recording = True
-            self.composer.set_recording(True, "● Recording — click again to stop and transcribe")
+            timeout_seconds = max(1.0, float(getattr(self.config.voice, "auto_stop_silence_ms", 2500)) / 1000.0)
+            self.composer.set_recording(
+                True, f"● Recording — automatically sends after {timeout_seconds:.1f}s of silence"
+            )
             self.status_label.setText("Listening…")
             self.voice_recording_changed.emit(True)
+            self._auto_stop_timer.start()
             self._update_mic_chip()
         except Exception as exc:
             self.composer.set_recording(False)
@@ -1282,6 +1316,7 @@ class Dashboard(QMainWindow):
                 )
             event.ignore()
             return
+        self._auto_stop_timer.stop()
         if self._voice_recording:
             try:
                 self.voice_pipeline.stop_listening()

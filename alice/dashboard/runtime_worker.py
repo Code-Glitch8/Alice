@@ -22,6 +22,7 @@ class RuntimeWorker(QThread):
     error = Signal(str)
     state_changed = Signal(str)
     hotkey_activated = Signal()
+    omen_key_activated = Signal()
     wake_transcript = Signal(str)
     wake_word_paused = Signal()
     confirmation_requested = Signal(str, object)
@@ -49,7 +50,7 @@ class RuntimeWorker(QThread):
             self.runtime = AliceApplication(self.config)
             self.runtime.permission_confirmation_callback = self._confirm_category_b
             self.runtime.event_bus.subscribe(
-                "OMEN_KEY_PRESSED", lambda _event: self.hotkey_activated.emit()
+                "OMEN_KEY_PRESSED", lambda _event: self.omen_key_activated.emit()
             )
             try:
                 connected = self.loop.run_until_complete(self.runtime.initialize())

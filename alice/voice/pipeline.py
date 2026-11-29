@@ -10,6 +10,8 @@ import logging
 import threading
 import time
 from pathlib import Path
+
+import numpy as np
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,10 @@ class VoicePipeline:
         self._stream = None
         self._frames: list[Any] = []
         self._audio_lock = threading.Lock()
+        self._capture_started_at = 0.0
+        self._noise_floor_rms = 0.002
+        self._speech_detected = False
+        self._last_voice_at: Optional[float] = None
         self._model = None
         self._model_lock = threading.Lock()
         self._transcribe_lock = threading.Lock()
@@ -170,8 +176,32 @@ class VoicePipeline:
     def _audio_callback(self, indata, frames, time_info, status) -> None:
         if status:
             logger.debug("Microphone stream status: %s", status)
+        now = time.monotonic()
+        try:
+            samples = np.asarray(indata, dtype=np.float32)
+            rms = float(np.sqrt(np.mean(np.square(samples))))
+        except Exception:
+            rms = 0.0
         with self._audio_lock:
             self._frames.append(indata.copy())
+            elapsed = now - self._capture_started_at
+            base_threshold = float(getattr(self.config.voice, "auto_stop_rms_threshold", 0.006))
+            threshold = max(base_threshold, self._noise_floor_rms * 2.5)
+            # Brief noise-floor calibration; audio stays buffered so first words are retained.
+            if elapsed < 0.30 and not self._speech_detected:
+                self._noise_floor_rms = self._noise_floor_rms * 0.9 + min(rms, 0.1) * 0.1
+            elif rms >= threshold:
+                self._speech_detected = True
+                self._last_voice_at = now
+            elif not self._speech_detected:
+                self._noise_floor_rms = self._noise_floor_rms * 0.98 + min(rms, 0.1) * 0.02
+
+    def get_silence_duration_ms(self) -> Optional[int]:
+        """Return silence elapsed since the last voice, or None until speech begins."""
+        with self._audio_lock:
+            if not self.listening or not self._speech_detected or self._last_voice_at is None:
+                return None
+            return max(0, int((time.monotonic() - self._last_voice_at) * 1000))
 
     def start_listening(self) -> bool:
         """Open the selected microphone and begin buffering 16 kHz mono audio."""
@@ -189,6 +219,10 @@ class VoicePipeline:
 
         with self._audio_lock:
             self._frames.clear()
+            self._capture_started_at = time.monotonic()
+            self._noise_floor_rms = 0.002
+            self._speech_detected = False
+            self._last_voice_at = None
         try:
             self._stream = sd.InputStream(
                 device=self.config.voice.microphone_device,

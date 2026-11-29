@@ -66,6 +66,29 @@ def _make_tts(tmp_path: Path) -> LocalTTS:
     return LocalTTS(config)
 
 
+
+def test_auto_stop_activity_only_starts_after_real_speech(tmp_path):
+    import time
+    from alice.voice.pipeline import VoicePipeline
+
+    config = SimpleNamespace(data_dir=str(tmp_path), voice=VoiceConfig())
+    pipeline = VoicePipeline(config)
+    pipeline.listening = True
+    pipeline._capture_started_at = time.monotonic() - 1.0
+
+    silence = np.zeros((512, 1), dtype=np.float32)
+    pipeline._audio_callback(silence, 512, None, None)
+    assert pipeline.get_silence_duration_ms() is None
+
+    speech = np.full((512, 1), 0.08, dtype=np.float32)
+    pipeline._audio_callback(speech, 512, None, None)
+    assert pipeline.get_silence_duration_ms() is not None
+    assert pipeline.get_silence_duration_ms() < 1000
+
+    pipeline._last_voice_at -= 2.6
+    assert pipeline.get_silence_duration_ms() >= 2500
+
+
 def test_tts_uses_piper_when_kokoro_fails(tmp_path):
     tts = _make_tts(tmp_path)
     calls = []

@@ -24,6 +24,7 @@ class FakeWorker(QObject):
     error = Signal(str)
     state_changed = Signal(str)
     hotkey_activated = Signal()
+    omen_key_activated = Signal()
     wake_word_paused = Signal()
     confirmation_requested = Signal(str, object)
 
@@ -60,12 +61,14 @@ class FakePipeline:
         self.starts = 0
         self.stops = 0
         self.speech_stops = 0
+        self.silence_ms = None
         self.text = "hello alice"
 
     def set_partial_transcript_callback(self, callback): self.partial_callback = callback
     def set_interrupt_callback(self, callback): self.interrupt_callback = callback
-    def start_listening(self): self.starts += 1; self.listening = True; return True
+    def start_listening(self): self.starts += 1; self.listening = True; self.silence_ms = None; return True
     def stop_listening(self): self.stops += 1; self.listening = False; return True
+    def get_silence_duration_ms(self): return self.silence_ms
     def recognize(self): return self.text
     def speak(self, text): pass
     def stop_speaking(self): self.speech_stops += 1
@@ -317,6 +320,43 @@ def test_wake_phrase_command_is_forwarded_without_a_second_recording(env):
     assert wait(lambda: dash.ui_controller.current_state() == OrbState.OFF)
     assert adapter.unload_calls == 1
     assert dash.voice_pipeline.starts == 0
+
+
+def test_manual_recording_auto_stops_after_silence_and_submits(env):
+    adapter = FakeAdapter()
+    dash, worker, _ = env(adapter)
+    dash.ui_controller.start_alice()
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.READY)
+    dash._begin_voice_recording()
+    assert dash.voice_pipeline.listening is True
+    assert dash._auto_stop_timer.isActive()
+    dash.voice_pipeline.silence_ms = 2600
+    dash._check_voice_silence()
+    assert wait(lambda: worker.sent == ["hello alice"])
+    assert dash.voice_pipeline.stops == 1
+    assert not dash._auto_stop_timer.isActive()
+
+
+def test_manual_recording_does_not_auto_stop_before_speech(env):
+    dash, _, _ = env()
+    dash._begin_voice_recording()
+    dash.voice_pipeline.silence_ms = None
+    dash._check_voice_silence()
+    assert dash.voice_pipeline.listening is True
+    assert dash._voice_recording is True
+    assert dash._auto_stop_timer.isActive()
+
+
+def test_omen_button_reopens_hidden_dashboard(env):
+    dash, worker, _ = env()
+    dash.show()
+    dash.close()
+    QTest.qWait(80)
+    assert not dash.isVisible()
+    worker.omen_key_activated.emit()
+    QTest.qWait(80)
+    assert dash.isVisible()
+
 
 def test_settings_save_preserves_values_and_persists_orb_prefs(env):
     dash, _, config = env()
