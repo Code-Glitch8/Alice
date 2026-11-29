@@ -473,8 +473,7 @@ class CreateFolderTool(Tool):
             return {"status": "error", "action": "create_folder", "path": path,
                     "message": str(exc), "result": None,
                     "verification": {"folder_exists": False, "all_folders_exist": False},
-                    "error": str(exc)}er_exists": False},
-                "error": str(e)
+                    "error": str(exc),
             }
 
 

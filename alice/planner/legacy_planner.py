@@ -534,7 +534,9 @@ class TaskPlanner:
         for file_step in file_steps:
             file_step.step_id = len(steps) + 1
             steps.append(file_step)
-        return steps    def _plan_create(self, intent: str, context_folder: Optional[str] = None) -> List[TaskStep]:
+        return steps
+
+    def _plan_create(self, intent: str, context_folder: Optional[str] = None) -> List[TaskStep]:
         """Plan creating folders and files."""
         hierarchy_steps = self._plan_create_hierarchy(intent, context_folder=context_folder)
         if hierarchy_steps is not None:
