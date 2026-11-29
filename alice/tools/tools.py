@@ -1915,6 +1915,124 @@ class ToolDispatcher:
 
 
 
+class InspectActiveWindowTool(Tool):
+    """Read labels and control types from the currently focused Windows window."""
+
+    def __init__(self):
+        super().__init__(
+            "inspect_active_window",
+            "Inspect the active window title and visible UI Automation control labels. Does not read typed field contents.",
+            required_permission="A",
+        )
+
+    def execute(self, **kwargs) -> dict:
+        try:
+            import win32gui
+            from pywinauto import Application
+            handle = int(win32gui.GetForegroundWindow() or 0)
+            if not handle:
+                return {"status": "error", "error": "There is no active foreground window."}
+            window = Application(backend="uia").connect(handle=handle, timeout=5).window(handle=handle)
+            title = str(window.window_text() or "")
+            controls = []
+            for control in window.descendants():
+                try:
+                    if not control.is_visible():
+                        continue
+                    info = control.element_info
+                    control_type = str(getattr(info, "control_type", "") or "")
+                    # Never expose the contents of edit controls, documents or password fields.
+                    if control_type in {"Edit", "Document", "TextBox", "Password"}:
+                        continue
+                    name = str(getattr(info, "name", "") or "").strip()
+                    if not name:
+                        continue
+                    controls.append({
+                        "name": name[:180],
+                        "control_type": control_type[:60],
+                        "automation_id": str(getattr(info, "automation_id", "") or "")[:100],
+                        "enabled": bool(control.is_enabled()),
+                    })
+                    if len(controls) >= 80:
+                        break
+                except Exception:
+                    continue
+            return {
+                "status": "success",
+                "window_title": title[:240],
+                "control_count": len(controls),
+                "controls": controls,
+                "message": f"Inspected the active window '{title[:120]}' and found {len(controls)} labelled controls.",
+            }
+        except Exception as exc:
+            logger.exception("Active window inspection failed")
+            return {"status": "error", "error": f"Could not inspect the active window: {exc}"}
+
+
+class ClickUIElementTool(Tool):
+    """Click one uniquely matched control in the active window."""
+
+    def __init__(self):
+        super().__init__(
+            "click_ui_element",
+            "Click a visible enabled control in the active window by its exact accessible name and optional control type.",
+            required_permission="B",
+        )
+
+    def execute(self, **kwargs) -> dict:
+        requested_name = str(kwargs.get("name") or "").strip()
+        requested_type = str(kwargs.get("control_type") or "").strip().casefold()
+        if not requested_name:
+            return {"status": "error", "error": "A control name is required."}
+        try:
+            import win32gui
+            from pywinauto import Application
+            handle = int(win32gui.GetForegroundWindow() or 0)
+            if not handle:
+                return {"status": "error", "error": "There is no active foreground window."}
+            window = Application(backend="uia").connect(handle=handle, timeout=5).window(handle=handle)
+            matches = []
+            for control in window.descendants():
+                try:
+                    info = control.element_info
+                    name = str(getattr(info, "name", "") or "").strip()
+                    control_type = str(getattr(info, "control_type", "") or "")
+                    if name.casefold() != requested_name.casefold():
+                        continue
+                    if requested_type and control_type.casefold() != requested_type:
+                        continue
+                    if not control.is_visible() or not control.is_enabled():
+                        continue
+                    if not callable(getattr(control, "click_input", None)):
+                        continue
+                    matches.append(control)
+                    if len(matches) > 1:
+                        break
+                except Exception:
+                    continue
+            if not matches:
+                return {
+                    "status": "error",
+                    "error": f"No visible enabled control exactly named '{requested_name}' was found in the active window.",
+                    "verification": {"clicked": False},
+                }
+            if len(matches) != 1:
+                return {
+                    "status": "error",
+                    "error": f"More than one active-window control is named '{requested_name}'. Inspect the window and specify a control type.",
+                    "verification": {"clicked": False, "ambiguous": True},
+                }
+            matches[0].click_input()
+            return {
+                "status": "success",
+                "message": f"Clicked '{requested_name}' in the active window.",
+                "verification": {"clicked": True, "exact_name_match": True},
+            }
+        except Exception as exc:
+            logger.exception("UI Automation click failed")
+            return {"status": "error", "error": f"Could not click the requested UI control: {exc}"}
+
+
 def create_default_tools() -> ToolRegistry:
     """Create and register all default tools."""
     registry = ToolRegistry()
@@ -1955,6 +2073,10 @@ def create_default_tools() -> ToolRegistry:
     registry.register(CopyPasteTool())
     registry.register(GetClipboardTool())
     registry.register(SetClipboardTool())
+
+    # Semantic Windows UI Automation (read-only inspection + approved clicks)
+    registry.register(InspectActiveWindowTool())
+    registry.register(ClickUIElementTool())
 
     # System and emergency tools
     registry.register(SystemInfoTool())
