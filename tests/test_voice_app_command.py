@@ -204,8 +204,8 @@ def test_full_voice_worker_routes_only_canonical_matched_name_to_existing_planne
     asyncio.run(worker._send_message("you to open it", correct_voice=True))
 
     assert alice.received_history[0]["content"] == "Open YouTube"
-    assert alice.received_history[-1]["role"] == "assistant"
-    assert alice.received_history[-1]["content"] == "Opened YouTube."
+    assert worker.history[-1]["role"] == "assistant"
+    assert worker.history[-1]["content"] == "Opened YouTube."
 
 
 def test_voice_app_launch_uses_legacy_permission_pipeline_without_local_model():

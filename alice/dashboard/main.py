@@ -850,7 +850,10 @@ class Dashboard(QMainWindow):
         self.runtime_worker.error.connect(self._on_runtime_error)
         self.runtime_worker.state_changed.connect(self.status_label.setText)
         self.runtime_worker.confirmation_requested.connect(self._show_confirmation)
-        self.runtime_worker.voice_diagnostics.connect(self._on_voice_diagnostics)
+        # Test doubles and older embedders may not expose the optional developer
+        # trace signal; the core runtime always does.
+        if hasattr(self.runtime_worker, "voice_diagnostics"):
+            self.runtime_worker.voice_diagnostics.connect(self._on_voice_diagnostics)
         self.runtime_worker.hotkey_activated.connect(self._activate_voice)
         self.runtime_worker.wake_word_paused.connect(self._begin_voice_recording)
 
