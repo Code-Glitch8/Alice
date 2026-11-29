@@ -113,15 +113,29 @@ def extract_application_target(transcript: str) -> Optional[str]:
 
     # ASR commonly renders "you to open it" or "you open it". In this
     # construction, the words before "open" are the corrupted app name.
-    if not target or normalize_app_name(target) in {
-        normalize_app_name(item) for item in _PRONOUN_TARGETS
-    }:
-        target = before
+    pronoun_target = (
+        not target
+        or normalize_app_name(target) in {
+            normalize_app_name(item) for item in _PRONOUN_TARGETS
+        }
+    )
+    if pronoun_target:
+        # Remove conversational request prefixes but preserve corrupted app
+        # names such as "you to" and "you" for the YouTube alias matcher.
+        before_app = re.sub(
+            r"^(?:(?:can|could|would)\s+you|please)\s*", "",
+            before, flags=re.IGNORECASE,
+        ).strip()
+        # Keep "it" when there is no app-name phrase. The local model can then
+        # resolve it against recent conversation history.
+        target = before_app or "it"
 
     target = _compact_spelled_letters(target)
     # Keep real product names beginning with "The" or "My" intact; the
     # matcher can still ignore conversational articles when appropriate.
     target = re.sub(r"^(?:please\s+)", "", target, flags=re.IGNORECASE).strip()
+    if not target and pronoun_target:
+        target = "it"
     return target or None
 
 
@@ -454,6 +468,14 @@ class VoiceAppCommandInterpreter:
                 handled=True, original=original, target=target, corrected=original,
                 intent="open_application", matched=None, confidence=deterministic_score,
                 method="moderate_confidence", reply=reply, alternatives=chosen_alternatives,
+            )
+
+        if normalize_app_name(target) in {"it", "this", "that", "theapp", "theapplication"}:
+            reply = "Which application are you referring to? I could not identify it from the recent conversation."
+            return self._result(
+                handled=True, original=original, target=target, corrected=original,
+                intent="open_application", matched=None, confidence=0.0,
+                method="missing_context", reply=reply,
             )
 
         reply = (

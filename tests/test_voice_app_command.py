@@ -307,3 +307,45 @@ def test_explanatory_and_compound_commands_stay_in_the_existing_general_pipeline
 
 def test_real_application_names_starting_with_the_are_not_truncated():
     assert extract_application_target("Open The Sims 4") == "The Sims 4"
+
+
+def test_pronoun_only_open_uses_previous_conversation_context():
+    engine = FakeEngine()
+    response = json.dumps({
+        "intent": "open_application",
+        "application": "Google Chrome",
+        "arguments": [],
+        "complete": True,
+        "confidence": 0.97,
+    })
+    interpreter = VoiceAppCommandInterpreter(
+        SimpleNamespace(), engine_factory=lambda: engine
+    )
+    result = asyncio.run(
+        interpreter.interpret(
+            "Open it",
+            history=[{"role": "user", "content": "I was using Google Chrome."}],
+            application=FakeApplication(response),
+        )
+    )
+    assert extract_application_target("Open it") == "it"
+    assert result["matched_application"] == "Google Chrome"
+
+
+def test_open_it_without_a_resolvable_context_asks_for_clarification():
+    engine = FakeEngine()
+    response = json.dumps({
+        "intent": "open_application",
+        "application": None,
+        "arguments": [],
+        "complete": False,
+        "confidence": 0.99,
+    })
+    interpreter = VoiceAppCommandInterpreter(
+        SimpleNamespace(), engine_factory=lambda: engine
+    )
+    result = asyncio.run(
+        interpreter.interpret("Could you open it?", application=FakeApplication(response))
+    )
+    assert result["reply"].startswith("Which application")
+    assert engine.launched_candidates == []
