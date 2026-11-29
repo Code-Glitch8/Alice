@@ -93,7 +93,7 @@ class RuntimeManager:
 
     async def chat(self, messages: list, **kwargs) -> str:
         if not self.model_loaded and not await self.load_model():
-            error = getattr(self.adapter, "last_error", None) or "Could not load the configured local model."
+            error = getattr(self.adapter, "last_error", None) or "Could not load the configured model from the selected provider."
             raise RuntimeError(error)
         self.last_activity = time.time()
         result = await asyncio.to_thread(self.adapter.chat, messages, **kwargs)
