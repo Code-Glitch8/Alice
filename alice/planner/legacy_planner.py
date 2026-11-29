@@ -354,10 +354,10 @@ class TaskPlanner:
         intent: str,
         context_folder: Optional[str] = None,
     ) -> Optional[List[TaskStep]]:
-        """Build an ordered folder/subfolder/file plan from explicit names.
+        """Plan a complete nested folder tree in one create_folder call.
 
-        context_folder is only supplied when the conversation contains a
-        previously confirmed folder-creation result and the user says "inside it".
+        Folder paths are relative to the requested root, so relationships such
+        as src/components and src/utils are preserved without many tool calls.
         """
         import re
         from pathlib import Path
@@ -365,15 +365,27 @@ class TaskPlanner:
 
         root_match = re.search(
             r"\b(?:create|make)\s+(?:a\s+)?folder\s+(?:named|called)\s+(.+?)"
-            r"(?=\s+(?:on|in)\s+(?:my\s+)?(?:desktop|documents|downloads)\b|\s+(?:with|containing)\s+(?:a\s+)?(?:plain\s+)?(?:text\s+)?file\b|[,;]|$)",
+            r"(?=\s+(?:on|in)\s+(?:my\s+)?(?:desktop|documents|downloads)\b"
+            r"|\s+(?:with|containing)\s+(?:(?:a|the|this)\s+)?(?:nested\s+)?"
+            r"(?:subfolders?|child\s+folders?|folders?|directories|folder\s+structure|structure)\b"
+            r"|\s+(?:with|containing)\s+(?:a\s+)?(?:plain\s+)?(?:text\s+)?file\b"
+            r"|[,;]|$)",
             intent,
             flags=re.IGNORECASE,
         )
-        subfolder_match = re.search(
-            r"\bsubfolders?\s+(.+?)\s+inside\s+"
-            r"(?:it|that folder|the folder|the new folder)\b",
-            intent,
+        folder_pattern = re.compile(
+            r"\b(?:subfolders?|child\s+folders?|folders?|directories)\s+"
+            r"(?:named|called)?\s*(?P<names>.+?)\s+"
+            r"(?:inside|under|within)\s+"
+            r"(?P<parent>it|that\s+folder|the\s+new\s+folder|the\s+main\s+folder|"
+            r"the\s+root\s+folder|the\s+folder|[A-Za-z0-9_-]+)\b",
             flags=re.IGNORECASE,
+        )
+        folder_clauses = list(folder_pattern.finditer(intent))
+        structure_match = re.search(
+            r"\b(?:folder\s+)?structure\s*:\s*(?P<body>.+?)(?=\n\s*\n|$)",
+            intent,
+            flags=re.IGNORECASE | re.DOTALL,
         )
         file_pattern = re.compile(
             r"\b(?:create|make)\s+(?:(?:a|the)\s+)?"
@@ -385,11 +397,11 @@ class TaskPlanner:
             flags=re.IGNORECASE,
         )
         file_matches = list(file_pattern.finditer(intent))
-        has_details = bool(subfolder_match or file_matches)
-        if not has_details or (root_match is None and not context_folder):
+        if not (folder_clauses or structure_match or file_matches):
+            return None
+        if root_match is None and not context_folder:
             return None
 
-        steps: List[TaskStep] = []
         if root_match:
             root_name = root_match.group(1).strip().strip("\"' ")
             if not root_name:
@@ -406,67 +418,123 @@ class TaskPlanner:
                 location = location_match.group(1).title() if location_match else "Desktop"
                 base = get_windows_known_folder(location) or (Path.home() / location)
                 root_path = base / root_name
-            steps.append(TaskStep(
-                1, f"Create folder {root_path.name}", "create_folder",
-                {"path": str(root_path)},
-            ))
         else:
             root_path = Path(str(context_folder)).expanduser()
 
+        folder_paths: List[str] = []
+        seen_folder_paths = set()
         known_subfolders: Dict[str, Path] = {}
-        if subfolder_match:
-            raw_names = subfolder_match.group(1).strip().rstrip(" .;")
-            names = re.split(r"\s*,\s*|\s+and\s+|\s*&\s*", raw_names, flags=re.IGNORECASE)
-            for raw_name in names:
-                name = raw_name.strip().strip("\"' ")
-                name = re.sub(r"^(?:the\s+)", "", name, flags=re.IGNORECASE).strip()
-                if not name or name.casefold() in {"folder", "subfolder", "subfolders"}:
-                    continue
-                path = root_path / name
-                known_subfolders[name.casefold()] = path
-                steps.append(TaskStep(
-                    len(steps) + 1, f"Create subfolder {name}", "create_folder",
-                    {"path": str(path)},
-                ))
 
-        seen_directories = {str(root_path).casefold()}
-        seen_directories.update(str(path).casefold() for path in known_subfolders.values())
+        def add_folder(relative_value: str) -> Optional[Path]:
+            value = str(relative_value or "").strip().strip("\"' ").replace("\\", "/")
+            while value.startswith("./"):
+                value = value[2:]
+            parts = [part for part in value.split("/") if part not in ("", ".")]
+            if not parts or value.startswith("/") or any(part == ".." for part in parts):
+                return None
+            relative = "/".join(parts)
+            target = root_path.joinpath(*parts)
+            key = relative.casefold()
+            if key not in seen_folder_paths:
+                seen_folder_paths.add(key)
+                folder_paths.append(relative)
+            known_subfolders.setdefault(key, target)
+            known_subfolders.setdefault(Path(relative).name.casefold(), target)
+            return target
+
+        def split_folder_names(raw: str) -> List[str]:
+            cleaned = str(raw or "").strip().strip(" \t\r\n,;.")
+            parts = re.split(r"\s*,\s*|\s+\band\b\s+|\s+\bor\b\s+|\s*&\s*", cleaned, flags=re.IGNORECASE)
+            return [
+                part.strip().strip("\"' ")
+                for part in parts
+                if part.strip().strip("\"' ").casefold() not in {
+                    "folder", "folders", "subfolder", "subfolders", "directory", "directories"
+                }
+            ]
+
+        # Supports multiple parent/child clauses, e.g.:
+        # "subfolders src and docs inside it, and subfolders components and utils inside src".
+        for clause in folder_clauses:
+            parent_name = clause.group("parent").strip().casefold()
+            if parent_name in {
+                "it", "that folder", "the new folder", "the main folder",
+                "the root folder", "the folder",
+            }:
+                parent_path = root_path
+            else:
+                parent_path = known_subfolders.get(parent_name)
+                if parent_path is None:
+                    parent_path = add_folder(parent_name)
+                if parent_path is None:
+                    continue
+            for child_name in split_folder_names(clause.group("names")):
+                child_path = parent_path / child_name
+                try:
+                    relative = child_path.relative_to(root_path).as_posix()
+                except ValueError:
+                    continue
+                add_folder(relative)
+
+        # Supports a comma-separated path list or an indented tree after "structure:".
+        if structure_match:
+            body = structure_match.group("body").strip()
+            body_lines = [line for line in body.splitlines() if line.strip()]
+            if len(body_lines) <= 1:
+                for item in split_folder_names(body.replace("\n", ", ")):
+                    add_folder(item)
+            else:
+                stack: List[tuple[int, str]] = []
+                for raw_line in body_lines:
+                    cleaned = re.sub(r"^\s*(?:[-*+]\s+)?", "", raw_line).strip()
+                    cleaned = cleaned.strip("\"' ").rstrip("/: ")
+                    if not cleaned or cleaned.casefold() in {"folders", "subfolders", "directories"}:
+                        continue
+                    indent = len(raw_line) - len(raw_line.lstrip(" \t"))
+                    if "/" in cleaned or "\\" in cleaned:
+                        add_folder(cleaned)
+                        continue
+                    while stack and stack[-1][0] >= indent:
+                        stack.pop()
+                    parent = stack[-1][1] if stack else ""
+                    relative = f"{parent}/{cleaned}" if parent else cleaned
+                    add_folder(relative)
+                    stack.append((indent, relative))
+
+        file_steps: List[TaskStep] = []
         seen_files = set()
         for match in file_matches:
             file_name = match.group("file").strip().strip("\"' ")
             parent_name = match.group("parent").strip().strip("\"' ")
             if not file_name:
                 continue
-
             parent_key = parent_name.casefold()
             if parent_key in {"it", "the folder", "that folder"}:
                 parent_path = root_path
             else:
-                parent_path = known_subfolders.get(parent_key)
-                if parent_path is None:
-                    parent_path = root_path / parent_name
-                    known_subfolders[parent_key] = parent_path
-                    directory_key = str(parent_path).casefold()
-                    if directory_key not in seen_directories:
-                        steps.append(TaskStep(
-                            len(steps) + 1, f"Create folder {parent_name}", "create_folder",
-                            {"path": str(parent_path)},
-                        ))
-                        seen_directories.add(directory_key)
-
+                parent_path = known_subfolders.get(parent_key) or add_folder(parent_name)
+            if parent_path is None:
+                continue
             target = parent_path / Path(file_name).name
             file_key = str(target).casefold()
             if file_key in seen_files:
                 continue
             seen_files.add(file_key)
-            steps.append(TaskStep(
-                len(steps) + 1, f"Create file {target.name}", "write_file",
+            file_steps.append(TaskStep(
+                0, f"Create file {target.name}", "write_file",
                 {"path": str(target), "content": ""},
             ))
 
-        return steps or None
-
-    def _plan_create(self, intent: str, context_folder: Optional[str] = None) -> List[TaskStep]:
+        steps: List[TaskStep] = [
+            TaskStep(
+                1, f"Create folder structure at {root_path.name}", "create_folder",
+                {"path": str(root_path), "folders": folder_paths},
+            )
+        ]
+        for file_step in file_steps:
+            file_step.step_id = len(steps) + 1
+            steps.append(file_step)
+        return steps    def _plan_create(self, intent: str, context_folder: Optional[str] = None) -> List[TaskStep]:
         """Plan creating folders and files."""
         hierarchy_steps = self._plan_create_hierarchy(intent, context_folder=context_folder)
         if hierarchy_steps is not None:

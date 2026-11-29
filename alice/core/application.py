@@ -85,7 +85,7 @@ Available tools:
 - open_app(app_name: string): Open an application (e.g., "notepad", "chrome", "calculator")
 - close_app(app_name: string): Close an application
 - focus_app(app_name: string): Focus an application window
-- create_folder(path: string): Create a folder
+- create_folder(path: string, folders?: string[]): Create a root folder and complete folder tree in one call. "folders" contains relative paths such as ["src", "src/components", "tests"].
 - search_files(query: string, folder?: string): Search files across enabled drives
 - read_file(path: string): Read a UTF-8 text file within the enabled access scope
 - move_file(src: string, dst: string): Move or organize a file/folder (requires approval)
@@ -919,7 +919,12 @@ Only call tools when the user explicitly requests a computer action. For normal 
                 tool_def["function"]["parameters"]["required"] = ["app_name"]
             elif tool.name == "create_folder":
                 tool_def["function"]["parameters"]["properties"] = {
-                    "path": {"type": "string", "description": "Path of the folder to create"}
+                    "path": {"type": "string", "description": "Root folder path to create"},
+                    "folders": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional relative folder paths under the root, including parent paths, e.g. ['src', 'src/components', 'assets', 'tests']."
+                    }
                 }
                 tool_def["function"]["parameters"]["required"] = ["path"]
             elif tool.name == "search_files":
@@ -1087,7 +1092,10 @@ Only call tools when the user explicitly requests a computer action. For normal 
             "type_text": {"text": "text", "delay": "delay", "target_window": "target_window", "window": "target_window"},
             "keyboard_shortcut": {"keys": "keys"},
             "search_files": {"query": "query", "folder": "folder"},
-            "create_folder": {"path": "path"},
+            "create_folder": {
+                "path": "path", "folders": "folders", "subfolders": "folders",
+                "directories": "folders", "folder_paths": "folders"
+            },
             "copy_paste": {"action": "action"},
             "set_clipboard": {"content": "content"},
             "select_text": {"method": "method"},
