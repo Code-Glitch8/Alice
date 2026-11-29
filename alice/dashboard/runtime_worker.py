@@ -57,10 +57,19 @@ class RuntimeWorker(QThread):
             )
             try:
                 connected = self.loop.run_until_complete(self.runtime.initialize())
+                provider_name = (
+                    "API provider" if str(getattr(self.config.ai, "provider_mode", "offline")).lower() == "api"
+                    else "LM Studio"
+                )
                 detail = (
-                    "Connected to LM Studio. The model loads when you send the first message."
+                    f"Connected to {provider_name}. The model loads when you send the first message."
                     if connected
-                    else (self.runtime.ai_adapter.last_error or "LM Studio is not available.")
+                    else (self.runtime.ai_adapter.last_error or f"{provider_name} is not available.")
+                )
+                self.runtime.agent_progress_callback = (
+                    lambda phase, message: self.state_changed.emit(
+                        f"Agent · {phase}" + (f": {message}" if message else "")
+                    )
                 )
                 self.ready.emit(bool(connected), detail)
                 self.state_changed.emit("Connected" if connected else "Offline")
@@ -130,8 +139,9 @@ class RuntimeWorker(QThread):
                     # and the existing legacy planner/tool dispatcher without LM Studio.
                     model_available = False
                 else:
+                    provider_name = "API provider" if str(getattr(self.config.ai, "provider_mode", "offline")).lower() == "api" else "LM Studio"
                     raise RuntimeError(
-                        self.runtime.ai_adapter.last_error or "Could not connect to LM Studio."
+                        self.runtime.ai_adapter.last_error or f"Could not connect to {provider_name}."
                     )
 
             if model_available:
@@ -141,7 +151,7 @@ class RuntimeWorker(QThread):
                     model_available = False
                 if not model_available and not correct_voice:
                     raise RuntimeError(
-                        self.runtime.ai_adapter.last_error or "Could not load the configured model."
+                        self.runtime.ai_adapter.last_error or "Could not load the configured model from the selected provider."
                     )
 
             if correct_voice:
