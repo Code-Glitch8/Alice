@@ -480,7 +480,11 @@ class Dashboard(QMainWindow):
         self.api_base_url_edit = QLineEdit(str(getattr(self.config.ai, "api_base_url", "")))
         self.api_base_url_edit.setPlaceholderText("https://provider.example/v1")
         self.api_model_edit = QLineEdit(str(getattr(self.config.ai, "api_model", "")))
-        self.api_model_edit.setPlaceholderText("Exact model ID from the provider")
+        self.api_model_edit.setPlaceholderText("Exact model ID · OpenRouter example: openrouter/free")
+        self.api_model_edit.setToolTip(
+            "Enter an exact model ID from your provider. OpenRouter supports the openrouter/free "
+            "router alias, which selects a compatible free model for each request."
+        )
         self.api_key_edit = QLineEdit()
         self.api_key_edit.setEchoMode(QLineEdit.Password)
         self.api_key_edit.setPlaceholderText("Paste API key · leave blank to keep the saved key")
@@ -696,6 +700,8 @@ class Dashboard(QMainWindow):
         endpoint = str(self.api_preset_combo.currentData() or "").strip()
         if endpoint:
             self.api_base_url_edit.setText(endpoint)
+            if "openrouter.ai" in endpoint and not self.api_model_edit.text().strip():
+                self.api_model_edit.setText("openrouter/free")
 
     def _test_api_connection(self) -> None:
         base_url = self.api_base_url_edit.text().strip().rstrip("/")
