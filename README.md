@@ -218,6 +218,31 @@ The LM Studio adapter tests use a local fake HTTP server. They verify API reques
 - Emergency stop: move mouse to top-left corner (0,0) to trigger pyautogui failsafe.
 - All automation stays local - no cloud dependencies.
 
+## Agent mode and model providers
+
+ALICE uses a bounded goal-oriented agent loop: understand the requested outcome, select supported tools, execute through the permission-aware dispatcher, inspect tool results, recover from recoverable errors, and report verified completion or partial completion. Each run is recorded locally under `%ALICE_HOME%\\agent_runs` when conversation persistence is enabled. The run history is capped so it does not grow without limit.
+
+The Windows tool layer remains local in both provider modes. ALICE's registered tools run on this PC and continue to use the Computer Access Manager, Windows account permissions, and explicit confirmation for protected actions. The model provider only supplies reasoning and tool-call proposals.
+
+### Local agent memory
+
+ALICE can save a preference or fact only when you explicitly ask it to remember it, then retrieve matching items with a keyword search. Memory is stored locally in `%ALICE_HOME%\agent_memory.json`. The **Agent Memory** setting can disable both saving and recall. The memory store rejects common credential, code, address, and financial-information patterns; do not use it to store secrets. Recent task run records are stored separately in `%ALICE_HOME%\agent_runs`.
+
+### Choose the LLM provider
+
+Open **Settings → AI Provider**:
+
+- **Offline model · LM Studio** uses the configured local LM Studio server and local model. Keep the local server bound to `127.0.0.1` unless you have a specific reason to change it.
+- **API provider · OpenAI-compatible** sends model inference requests to the configured HTTPS endpoint. Add the provider base URL (normally ending in `/v1`), exact model ID, and API key, then use **Test API connection** before saving. API providers must expose compatible `GET /models` and `POST /chat/completions` routes. Function/tool calling must be supported by the selected model and provider; turn off the tool-calling checkbox for providers that do not support it.
+
+The preset list is only a convenience for common compatible endpoints. Choose a model that the provider account actually exposes. Some providers offer free models or trial quotas, but free availability, rate limits, model IDs, and tool-calling support vary and may change. ALICE does not promise that a particular provider or model is permanently free.
+
+API keys are encrypted with Windows DPAPI for the current Windows user before being written to the ALICE config. Do not copy the encrypted value to another Windows account and expect it to decrypt. Use the same Windows account that saved it. To replace a key, enter a new one; to remove it, choose **Clear the saved API key** and save.
+
+**Privacy:** in API mode, conversation context, prompts, tool schemas, and tool results are sent to the selected provider for inference. The registered desktop actions themselves still execute locally. Use a provider whose privacy terms you understand and do not send sensitive content to a service you do not trust. If the API is unavailable or over quota, ALICE reports the provider error; it does not silently switch to the offline model. Select Offline mode yourself to use LM Studio again.
+
+Restart ALICE after changing provider mode or model settings. Voice transcription, wake-word processing, speech playback, and the Windows computer-control tools remain local unless a separate feature explicitly documents otherwise.
+
 ## Windows Desktop Application
 
 The main Windows app starts the PySide6 dashboard, not the diagnostic CLI:

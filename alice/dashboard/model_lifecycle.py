@@ -141,7 +141,10 @@ class ModelLifecycle:
                 logger.exception("Power state callback failed")
 
     def _requested_name(self) -> str:
-        return str(getattr(getattr(self.config, "ai", None), "model_name", "") or "")
+        ai = getattr(self.config, "ai", None)
+        if str(getattr(ai, "provider_mode", "offline") or "offline").lower() == "api":
+            return str(getattr(ai, "api_model", "") or "")
+        return str(getattr(ai, "model_name", "") or "")
 
     def _find_loaded(self) -> Optional[dict]:
         """Ask LM Studio which instance of the configured model is loaded."""

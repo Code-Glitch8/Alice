@@ -89,6 +89,7 @@ jobs:
             --hidden-import win32com.client `
             --hidden-import win32timezone `
             --hidden-import win32gui `
+            --hidden-import win32crypt `
             --hidden-import win32api `
             --hidden-import win32con `
             --hidden-import wmi `

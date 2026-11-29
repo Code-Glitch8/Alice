@@ -61,6 +61,7 @@ def test_folder_tree_location_is_preserved_for_documents(
     assert steps[0].tool_name == "create_folder"
     assert steps[0].parameters["path"] == str(documents / "Notes")
     assert steps[0].parameters["folders"] == ["school", "personal"]
+    assert "Notes in my Documents" not in steps[0].parameters["path"]
 
 
 def test_declared_folder_count_mismatch_is_not_normalized():

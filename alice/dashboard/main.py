@@ -60,6 +60,32 @@ class TranscriptionWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class APIProbeWorker(QThread):
+    """Test an OpenAI-compatible endpoint without blocking the dashboard."""
+
+    result_ready = Signal(bool, str)
+
+    def __init__(self, base_url: str, model: str, api_key: str, parent=None):
+        super().__init__(parent)
+        self.base_url = base_url
+        self.model = model
+        self.api_key = api_key
+
+    def run(self) -> None:
+        try:
+            from alice.ai.openai_compatible_adapter import OpenAICompatibleAdapter
+            models = OpenAICompatibleAdapter.probe_connection(
+                self.base_url, self.model, self.api_key, timeout=30
+            )
+            self.result_ready.emit(
+                True, f"Connected. Model '{self.model}' is available ({len(models)} model(s) listed)."
+            )
+        except Exception as exc:
+            self.result_ready.emit(False, str(exc))
+        finally:
+            self.api_key = ""
+
+
 class GpuSampler(QObject):
     """Real GPU numbers via nvidia-smi when present; otherwise honestly unavailable."""
 
@@ -187,7 +213,7 @@ class Dashboard(QMainWindow):
         self._set_sidebar_compact(bool(compact))
         self.show_page("chat")
         self.chat_view.add_message(
-            "alice", "Ready when you are. Connect LM Studio and send a request.")
+            "alice", "Ready when you are. Choose an offline model or API provider in Settings, then send a request.")
 
     def eventFilter(self, obj, ev):
         if obj is getattr(self, "_main", None) and ev.type() == ev.Type.Resize:
@@ -426,13 +452,68 @@ class Dashboard(QMainWindow):
             "ALICE operates as your signed-in Windows user. It does not elevate privileges "
             "or bypass Windows security."))
 
-        # AI runtime
-        card, form = self._form_card("AI Runtime", "Local LM Studio server and model.")
+        # LLM provider selection. The computer-control tool layer always runs locally.
+        card, form = self._form_card(
+            "AI Provider",
+            "Choose where ALICE gets language-model responses. Windows actions still run locally in both modes."
+        )
+        self.ai_mode_combo = QComboBox()
+        self.ai_mode_combo.addItem("Offline model · LM Studio", "offline")
+        self.ai_mode_combo.addItem("API provider · OpenAI-compatible", "api")
+        current_mode = str(getattr(self.config.ai, "provider_mode", "offline") or "offline").lower()
+        self.ai_mode_combo.setCurrentIndex(max(0, self.ai_mode_combo.findData(current_mode)))
+        form.addRow("Provider mode", self.ai_mode_combo)
+
         self.ai_url_edit = QLineEdit(str(self.config.ai.base_url))
         self.model_name_edit = QLineEdit(str(self.config.ai.model_name))
-        self.model_name_edit.setPlaceholderText("LM Studio model key or display name")
-        form.addRow("LM Studio server URL", self.ai_url_edit)
-        form.addRow("Model", self.model_name_edit)
+        self.model_name_edit.setPlaceholderText("Local LM Studio model key or display name")
+        form.addRow("Local LM Studio URL", self.ai_url_edit)
+        form.addRow("Local model", self.model_name_edit)
+
+        self.api_preset_combo = QComboBox()
+        self.api_preset_combo.addItem("Custom OpenAI-compatible endpoint", "")
+        self.api_preset_combo.addItem("OpenRouter", "https://openrouter.ai/api/v1")
+        self.api_preset_combo.addItem("Groq", "https://api.groq.com/openai/v1")
+        self.api_preset_combo.addItem("Cerebras", "https://api.cerebras.ai/v1")
+        self.api_preset_combo.addItem("Together AI", "https://api.together.xyz/v1")
+        self.api_preset_combo.addItem("Fireworks AI", "https://api.fireworks.ai/inference/v1")
+        self.api_base_url_edit = QLineEdit(str(getattr(self.config.ai, "api_base_url", "")))
+        self.api_base_url_edit.setPlaceholderText("https://provider.example/v1")
+        self.api_model_edit = QLineEdit(str(getattr(self.config.ai, "api_model", "")))
+        self.api_model_edit.setPlaceholderText("Exact model ID · OpenRouter example: openrouter/free")
+        self.api_model_edit.setToolTip(
+            "Enter an exact model ID from your provider. OpenRouter supports the openrouter/free "
+            "router alias, which selects a compatible free model for each request."
+        )
+        self.api_key_edit = QLineEdit()
+        self.api_key_edit.setEchoMode(QLineEdit.Password)
+        self.api_key_edit.setPlaceholderText("Paste API key · leave blank to keep the saved key")
+        self.api_clear_key_checkbox = QCheckBox("Clear the saved API key")
+        self.api_tool_calls_checkbox = QCheckBox("Provider supports function/tool calling")
+        self.api_tool_calls_checkbox.setChecked(bool(getattr(self.config.ai, "api_supports_tools", True)))
+        self.api_timeout_spin = QSpinBox()
+        self.api_timeout_spin.setRange(10, 300)
+        self.api_timeout_spin.setValue(int(getattr(self.config.ai, "api_timeout", 45) or 45))
+        self.api_test_button = QPushButton("Test API connection")
+        self.api_test_button.setObjectName("secondaryButton")
+        self.api_test_status = muted_label("Not tested yet.")
+        self.api_preset_combo.currentIndexChanged.connect(self._apply_api_preset)
+        self.api_test_button.clicked.connect(self._test_api_connection)
+        form.addRow("API preset", self.api_preset_combo)
+        form.addRow("API base URL", self.api_base_url_edit)
+        form.addRow("API model ID", self.api_model_edit)
+        form.addRow("API key", self.api_key_edit)
+        form.addRow(self.api_clear_key_checkbox)
+        form.addRow(self.api_tool_calls_checkbox)
+        form.addRow("Request timeout (seconds)", self.api_timeout_spin)
+        form.addRow(self.api_test_button)
+        form.addRow(self.api_test_status)
+        form.addRow(muted_label(
+            "Use a provider's exact OpenAI-compatible base URL and model ID. Free-tier models, quotas, "
+            "and tool-calling support vary by provider and can change. The API key is encrypted with "
+            "Windows DPAPI before it is saved. API mode sends conversation context and tool metadata/results "
+            "to that provider; desktop actions themselves remain on this PC."
+        ))
         body.addWidget(card)
 
         # Voice recognition + Silero VAD + microphone + wake word share the original widgets
@@ -512,6 +593,19 @@ class Dashboard(QMainWindow):
         form.addRow(self.wakeword_checkbox)
         form.addRow("Wake phrase", self.wakeword_edit)
         form.addRow("Voice activation shortcut", self.shortcut_edit); body.addWidget(card)
+
+        # Local agent memory is explicit opt-in and can be disabled independently.
+        card, form = self._form_card(
+            "Agent Memory",
+            "Save only facts or preferences you explicitly ask ALICE to remember. Stored locally under ALICE_HOME."
+        )
+        self.save_memory_checkbox = QCheckBox("Allow ALICE to save explicit, non-sensitive memories")
+        self.save_memory_checkbox.setChecked(bool(getattr(self.config.privacy, "save_memory", True)))
+        form.addRow(self.save_memory_checkbox)
+        form.addRow(muted_label(
+            "Passwords, API keys, tokens, one-time codes, and sensitive personal or financial details are rejected."
+        ))
+        body.addWidget(card)
 
         # Orb appearance
         card, form = self._form_card("Orb Appearance", "The floating ALICE Orb. Saved on this PC, applied instantly.")
@@ -601,6 +695,40 @@ class Dashboard(QMainWindow):
         body.addWidget(save_button)
         body.addStretch(1)
         return scroll
+
+    def _apply_api_preset(self, index: int = -1) -> None:
+        endpoint = str(self.api_preset_combo.currentData() or "").strip()
+        if endpoint:
+            self.api_base_url_edit.setText(endpoint)
+            if "openrouter.ai" in endpoint and not self.api_model_edit.text().strip():
+                self.api_model_edit.setText("openrouter/free")
+
+    def _test_api_connection(self) -> None:
+        base_url = self.api_base_url_edit.text().strip().rstrip("/")
+        model = self.api_model_edit.text().strip()
+        if not base_url or not model:
+            self.api_test_status.setText("Enter an API base URL and exact model ID first.")
+            return
+        try:
+            from alice.ai.secret_store import unprotect_secret
+            if self.api_clear_key_checkbox.isChecked():
+                api_key = ""
+            elif self.api_key_edit.text().strip():
+                api_key = self.api_key_edit.text().strip()
+            else:
+                api_key = unprotect_secret(getattr(self.config.ai, "api_key_protected", "") or "")
+        except Exception as exc:
+            self.api_test_status.setText(str(exc))
+            return
+        self.api_test_button.setEnabled(False)
+        self.api_test_status.setText("Testing API connection…")
+        self._api_probe_worker = APIProbeWorker(base_url, model, api_key, self)
+        self._api_probe_worker.result_ready.connect(self._on_api_probe_result)
+        self._api_probe_worker.finished.connect(lambda: self.api_test_button.setEnabled(True))
+        self._api_probe_worker.start()
+
+    def _on_api_probe_result(self, success: bool, detail: str) -> None:
+        self.api_test_status.setText(("✓ " if success else "Connection failed: ") + detail)
 
     def _set_voice_debug_enabled(self, enabled: bool) -> None:
         """Persist the opt-in developer trace visibility preference."""
@@ -713,7 +841,9 @@ class Dashboard(QMainWindow):
         if power == PowerState.READY and lifecycle and lifecycle.model_id:
             self.chip_model.set(f"Model: {lifecycle.model_id}", "ok")
         elif power == PowerState.OFF:
-            self.chip_model.set(f"Model: {self.config.ai.model_name} (not loaded)", "muted")
+            provider_mode = str(getattr(self.config.ai, "provider_mode", "offline")).lower()
+            configured_model = getattr(self.config.ai, "api_model", "") if provider_mode == "api" else self.config.ai.model_name
+            self.chip_model.set(f"Model: {configured_model or 'not configured'} (not loaded)", "muted")
         elif power == PowerState.ERROR:
             self._append_chat("error", detail)
 
@@ -867,8 +997,9 @@ class Dashboard(QMainWindow):
 
     def _on_runtime_ready(self, connected: bool, detail: str) -> None:
         self._lm_connected = bool(connected)
-        self.status_label.setText("Connected" if connected else "Offline — LM Studio")
-        self.chip_lm.set("LM Studio: connected" if connected else "LM Studio: offline",
+        provider_name = "API provider" if str(getattr(self.config.ai, "provider_mode", "offline")).lower() == "api" else "LM Studio"
+        self.status_label.setText("Connected" if connected else f"Offline — {provider_name}")
+        self.chip_lm.set(f"{provider_name}: connected" if connected else f"{provider_name}: offline",
                          "ok" if connected else "error")
         self.side_ai.set("AI: connected" if connected else "AI: offline", "ok" if connected else "error")
         self._append_chat("alice", detail)
@@ -1181,8 +1312,28 @@ class Dashboard(QMainWindow):
             self.config.voice.tts_rate = self.tts_rate_spin.value()
             self.config.ai.base_url = self.ai_url_edit.text().strip().rstrip("/")
             self.config.ai.model_name = self.model_name_edit.text().strip()
+            self.config.ai.provider_mode = str(self.ai_mode_combo.currentData() or "offline")
+            self.config.ai.api_base_url = self.api_base_url_edit.text().strip().rstrip("/")
+            self.config.ai.api_model = self.api_model_edit.text().strip()
+            self.config.ai.api_timeout = self.api_timeout_spin.value()
+            self.config.ai.api_supports_tools = self.api_tool_calls_checkbox.isChecked()
+            self.config.privacy.save_memory = self.save_memory_checkbox.isChecked()
             if not self.config.ai.base_url or not self.config.ai.model_name:
-                raise ValueError("LM Studio URL and model name cannot be empty.")
+                raise ValueError("Local LM Studio URL and model name cannot be empty.")
+            if self.config.ai.provider_mode == "api":
+                if not self.config.ai.api_base_url or not self.config.ai.api_model:
+                    raise ValueError("API mode requires an API base URL and exact model ID.")
+                from alice.ai.secret_store import protect_secret
+                if self.api_clear_key_checkbox.isChecked():
+                    self.config.ai.api_key_protected = ""
+                elif self.api_key_edit.text().strip():
+                    self.config.ai.api_key_protected = protect_secret(self.api_key_edit.text().strip())
+            else:
+                if self.api_clear_key_checkbox.isChecked():
+                    self.config.ai.api_key_protected = ""
+                elif self.api_key_edit.text().strip():
+                    from alice.ai.secret_store import protect_secret
+                    self.config.ai.api_key_protected = protect_secret(self.api_key_edit.text().strip())
             self.config.startup.start_with_windows = self.startup_checkbox.isChecked()
             self.config.startup.minimize_to_tray = self.tray_checkbox.isChecked()
             from alice.core.startup import set_startup_enabled
@@ -1191,6 +1342,8 @@ class Dashboard(QMainWindow):
             if shortcut:
                 self.config.omen.fallback_shortcut = shortcut
             self.config.save()
+            self.api_key_edit.clear()
+            self.api_clear_key_checkbox.setChecked(False)
             # UI-only preferences live in QSettings, not in ALICE's config file.
             self._apply_orb_prefs_live()
             self.orb_prefs.enabled = self.orb_enable_checkbox.isChecked()
@@ -1201,8 +1354,8 @@ class Dashboard(QMainWindow):
             self._refresh_permissions(); self._update_mic_chip()
             QMessageBox.information(
                 self, "Settings saved",
-                "Settings saved. Restart ALICE to apply microphone and hotkey changes. "
-                "Kokoro voice and Silero VAD settings are ready for the next voice request."
+                "Settings saved. Restart ALICE to apply provider, microphone, and hotkey changes. "
+                "Offline mode uses LM Studio; API mode uses the configured remote model while desktop tools remain local."
             )
         except Exception as exc:
             logger.exception("Could not save ALICE settings")
@@ -1233,10 +1386,15 @@ class Dashboard(QMainWindow):
         self.gpu.request()
         lc = self.ui_controller.lifecycle
         loaded = lc.model_id if lc and lc.is_ready else None
-        self.model_card.set_value(loaded or self.config.ai.model_name,
+        provider_mode = str(getattr(self.config.ai, "provider_mode", "offline")).lower()
+        configured_model = getattr(self.config.ai, "api_model", "") if provider_mode == "api" else self.config.ai.model_name
+        self.model_card.set_value(loaded or configured_model,
                                   "Loaded and ready" if loaded else "Configured model (not loaded)")
         conn = {True: "Connected", False: "Offline", None: "Checking…"}[self._lm_connected]
-        self.runtime_card.set_value(conn, str(self.config.ai.base_url))
+        provider_mode = str(getattr(self.config.ai, "provider_mode", "offline")).lower()
+        provider_name = "API provider" if provider_mode == "api" else "LM Studio"
+        provider_url = getattr(self.config.ai, "api_base_url", "") if provider_mode == "api" else self.config.ai.base_url
+        self.runtime_card.set_value(conn, f"{provider_name} · {provider_url}")
         if self.mute_checkbox.isChecked():
             self.mic_card.set_value("Muted", "Unmute in Settings")
         else:
