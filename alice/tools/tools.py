@@ -638,17 +638,12 @@ class BrowserOpenTool(Tool):
 
     @classmethod
     def _resolve_profile_dir(cls) -> Path:
-        """Return a persistent profile directory reserved exclusively for ALICE.
+        """Return a persistent Chrome profile used only by ALICE.
 
-        If a Chrome profile already exists in the user's standard location,
-        use that. Otherwise, create a managed profile under ALICE's local data folder.
+        Never attach ALICE to the user's everyday Chrome profile. A dedicated
+        profile keeps cookies/history/extensions separate and lets ALICE close
+        only browser processes that it launched.
         """
-        user_profile = cls._get_user_chrome_profile_dir()
-        if user_profile:
-            # Use the user's actual Chrome profile
-            return user_profile
-
-        # Fall back to managed ALICE profile
         local_app_data = os.environ.get("LOCALAPPDATA")
         if local_app_data:
             root = Path(local_app_data)
