@@ -118,8 +118,9 @@ def test_api_provider_preserves_native_tool_calls(provider_server):
 
 def test_api_provider_rejects_insecure_remote_http():
     config = _config("http://api.example.com/v1")
-    with pytest.raises(ValueError, match="HTTPS"):
-        OpenAICompatibleAdapter(config, api_key_override="key")
+    adapter = OpenAICompatibleAdapter(config, api_key_override="key")
+    assert adapter.start_runtime() is False
+    assert "HTTPS" in adapter.last_error
 
 
 def test_api_provider_requires_exact_model_id(provider_server):
