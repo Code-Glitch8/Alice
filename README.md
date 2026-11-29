@@ -239,6 +239,8 @@ The dashboard connects to the local ALICE runtime on a background thread. Send m
 - Piper is the fallback when a matching `.onnx` voice model and `.onnx.json` metadata file are installed in the ALICE voice-model folders. Windows SAPI via `pyttsx3` is the final compatibility fallback.
 - Microphone recordings remain in memory only; ALICE does not save them as audio files.
 
+**Voice application understanding:** Voice launch requests pass through a local intent parser and a dynamically discovered Windows application catalog (registry, Start Menu shortcuts, packaged apps, PATH and built-in Windows aliases). The local LM Studio model may select an application name, but ALICE only launches it after matching that name to the catalog and resolving it through the existing computer engine and open-app tool. Common ASR forms such as "you to open it", "C R O M E" and "gem in AI" are corrected conservatively. When the match is ambiguous or not launchable, ALICE asks for clarification instead of guessing. To inspect the original/corrected transcript, selected intent, matched app, confidence and result, enable **Show developer voice-command diagnostics** under Settings; the trace is hidden by default.
+
 Microphone access must be permitted in Windows Privacy settings. Disable microphone mute in ALICE Settings before recording. Wake-word monitoring opens the microphone while enabled; turn it off when you do not want continuous phrase monitoring.
 
 ### Startup and system tray

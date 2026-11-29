@@ -569,12 +569,63 @@ class Dashboard(QMainWindow):
             "Drive roots and critical Windows folders are protected."))
         body.addWidget(card)
 
+        # Developer-only voice diagnostics are opt-in and hidden by default.
+        debug_toggle_card, debug_toggle_form = self._form_card(
+            "Developer tools", "Optional troubleshooting for voice application commands."
+        )
+        self.voice_debug_toggle = QCheckBox("Show developer voice-command diagnostics")
+        self.voice_debug_toggle.setChecked(
+            self.ui_settings.value("voice_debug_enabled", False, type=bool)
+        )
+        self.voice_debug_toggle.toggled.connect(self._set_voice_debug_enabled)
+        debug_toggle_form.addRow(self.voice_debug_toggle)
+        body.addWidget(debug_toggle_card)
+
+        self.voice_debug_card, debug_form = self._form_card(
+            "Latest voice command trace",
+            "Original and corrected speech, intent, matched app, confidence, and result."
+        )
+        self.voice_debug_output = QLabel("No voice command has been processed yet.")
+        self.voice_debug_output.setWordWrap(True)
+        self.voice_debug_output.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        debug_form.addRow(self.voice_debug_output)
+        body.addWidget(self.voice_debug_card)
+        self.voice_debug_card.setVisible(self.voice_debug_toggle.isChecked())
+
         save_button = QPushButton("Save settings"); save_button.setObjectName("primaryButton")
         save_button.setFixedHeight(42)
         save_button.clicked.connect(self._save_settings)
         body.addWidget(save_button)
         body.addStretch(1)
         return scroll
+
+    def _set_voice_debug_enabled(self, enabled: bool) -> None:
+        """Persist the opt-in developer trace visibility preference."""
+        self.ui_settings.setValue("voice_debug_enabled", bool(enabled))
+        if hasattr(self, "voice_debug_card"):
+            self.voice_debug_card.setVisible(bool(enabled))
+
+    def _on_voice_diagnostics(self, payload: object) -> None:
+        """Display the latest voice-interpretation trace only when opted in."""
+        if not isinstance(payload, dict) or not hasattr(self, "voice_debug_output"):
+            return
+        fields = (
+            ("Original transcript", "original_transcript"),
+            ("Corrected transcript", "corrected_transcript"),
+            ("Detected intent", "intent"),
+            ("Extracted application", "extracted_application"),
+            ("Matched installed application", "matched_application"),
+            ("Match method", "match_method"),
+            ("Confidence", "confidence"),
+            ("Execution result", "execution_result"),
+        )
+        lines = []
+        for label, key in fields:
+            value = payload.get(key, "")
+            if value is None:
+                value = ""
+            lines.append(f"{label}: {value}")
+        self.voice_debug_output.setText("\n".join(lines))
 
     @staticmethod
     def _slider(lo: int, hi: int, value: int) -> QSlider:
@@ -799,6 +850,7 @@ class Dashboard(QMainWindow):
         self.runtime_worker.error.connect(self._on_runtime_error)
         self.runtime_worker.state_changed.connect(self.status_label.setText)
         self.runtime_worker.confirmation_requested.connect(self._show_confirmation)
+        self.runtime_worker.voice_diagnostics.connect(self._on_voice_diagnostics)
         self.runtime_worker.hotkey_activated.connect(self._activate_voice)
         self.runtime_worker.wake_word_paused.connect(self._begin_voice_recording)
 

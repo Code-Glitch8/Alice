@@ -24,6 +24,7 @@ class RuntimeWorker(QThread):
     hotkey_activated = Signal()
     wake_word_paused = Signal()
     confirmation_requested = Signal(str, object)
+    voice_diagnostics = Signal(object)
 
     def __init__(self, config: Any, parent=None):
         super().__init__(parent)
@@ -34,6 +35,7 @@ class RuntimeWorker(QThread):
         self._stopping = False
         self._active_future = None
         self.wake_detector = None
+        self._voice_command_interpreter = None
         self.wake_word_enabled = bool(
             getattr(config.voice, "wake_word_enabled", False)
             and not getattr(config.voice, "mute", False)
@@ -105,33 +107,118 @@ class RuntimeWorker(QThread):
             self.error.emit("The ALICE runtime did not initialize.")
             return
         self.state_changed.emit("Thinking")
+        diagnostics = None
+        original_voice_message = message
+        model_available = True
+        offline_app_command = False
         try:
             if not self.runtime.initialized:
-                # initialize() already starts the hotkey/orb services on first launch.
-                # Retry only the LM Studio runtime here to avoid registering duplicate hooks.
-                if not await self.runtime.runtime.start():
+                try:
+                    runtime_started = await self.runtime.runtime.start()
+                except Exception:
+                    runtime_started = False
+                if runtime_started:
+                    self.runtime.initialized = True
+                    self.runtime.running = True
+                elif correct_voice:
+                    # A voice app command can still use the local Windows catalog
+                    # and the existing legacy planner/tool dispatcher without LM Studio.
+                    model_available = False
+                else:
                     raise RuntimeError(
                         self.runtime.ai_adapter.last_error or "Could not connect to LM Studio."
                     )
-                self.runtime.initialized = True
-                self.runtime.running = True
-            # load_model is idempotent when the configured model is already loaded.
-            if not await self.runtime.runtime.load_model():
-                raise RuntimeError(
-                    self.runtime.ai_adapter.last_error or "Could not load the configured model."
-                )
+
+            if model_available:
+                try:
+                    model_available = bool(await self.runtime.runtime.load_model())
+                except Exception:
+                    model_available = False
+                if not model_available and not correct_voice:
+                    raise RuntimeError(
+                        self.runtime.ai_adapter.last_error or "Could not load the configured model."
+                    )
+
             if correct_voice:
                 try:
-                    message = await self.runtime.correct_voice_transcript(message)
+                    from alice.voice.app_command import VoiceAppCommandInterpreter
+                    if self._voice_command_interpreter is None:
+                        self._voice_command_interpreter = VoiceAppCommandInterpreter(self.config)
+                    interpretation = await self._voice_command_interpreter.interpret(
+                        original_voice_message,
+                        history=self.history,
+                        application=self.runtime,
+                    )
+                    diagnostics = interpretation.get("diagnostics")
+                    if interpretation.get("handled"):
+                        reply = interpretation.get("reply")
+                        if reply:
+                            self.history.append({"role": "user", "content": original_voice_message})
+                            self.history.append({"role": "assistant", "content": str(reply)})
+                            if diagnostics is not None:
+                                diagnostics["execution_result"] = str(reply)
+                                self.voice_diagnostics.emit(diagnostics)
+                            self.response.emit(str(reply))
+                            self.state_changed.emit("Connected")
+                            return
+                        canonical_command = interpretation.get("canonical_command")
+                        if canonical_command:
+                            # Only a catalog-matched display name reaches ALICE's
+                            # existing planner and permission-aware open_app tool.
+                            message = str(canonical_command)
+                            offline_app_command = not model_available
+                    else:
+                        if model_available:
+                            message = await self.runtime.correct_voice_transcript(message)
+                        else:
+                            from alice.voice.transcript_corrector import correct_voice_transcript
+                            message = correct_voice_transcript(message)
+                        if diagnostics is not None:
+                            diagnostics["corrected_transcript"] = message
+                            diagnostics["execution_result"] = "routed to the normal assistant pipeline"
                 except Exception:
-                    # A correction failure must never block voice commands.
-                    pass
+                    # Intent parsing is an enhancement, not a dependency. Preserve the
+                    # previous correction and assistant behavior if it fails.
+                    try:
+                        if model_available:
+                            message = await self.runtime.correct_voice_transcript(message)
+                        else:
+                            from alice.voice.transcript_corrector import correct_voice_transcript
+                            message = correct_voice_transcript(message)
+                    except Exception:
+                        pass
+                    if diagnostics is None:
+                        diagnostics = {
+                            "original_transcript": original_voice_message,
+                            "corrected_transcript": message,
+                            "intent": "fallback",
+                            "extracted_application": "",
+                            "matched_application": "",
+                            "confidence": 0.0,
+                            "match_method": "legacy_voice_fallback",
+                            "execution_result": "routed to the normal assistant pipeline",
+                        }
+                if diagnostics is not None:
+                    self.voice_diagnostics.emit(diagnostics)
+
             self.history.append({"role": "user", "content": message})
-            answer = await self.runtime.chat_with_tools(self.history, on_delta=self.response_delta.emit)
+            if offline_app_command:
+                # Offline voice launch still uses the established legacy planner,
+                # permission checks and tool dispatcher; it does not spawn a
+                # separate process or execute AI-generated shell commands.
+                steps = self.runtime.task_planner.legacy_planner.plan(message)
+                answer = await self.runtime._execute_planned_tasks(
+                    self.history, message, [], planned_steps=steps
+                )
+            else:
+                answer = await self.runtime.chat_with_tools(self.history, on_delta=self.response_delta.emit)
             answer = (answer or "").strip()
             if not answer:
                 answer = "The model returned an empty response. Please try again."
             self.history.append({"role": "assistant", "content": answer})
+            if diagnostics is not None:
+                diagnostics["execution_result"] = answer
+                self.voice_diagnostics.emit(diagnostics)
             self.response.emit(answer)
             self.state_changed.emit("Connected")
         except asyncio.CancelledError:
@@ -142,6 +229,9 @@ class RuntimeWorker(QThread):
         except Exception as exc:
             if self.history and self.history[-1].get("role") == "user":
                 self.history.pop()
+            if diagnostics is not None:
+                diagnostics["execution_result"] = f"error: {exc}"
+                self.voice_diagnostics.emit(diagnostics)
             self.error.emit(str(exc))
             self.state_changed.emit("Error")
 

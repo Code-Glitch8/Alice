@@ -8,6 +8,7 @@ import logging
 import subprocess
 import os
 import time
+import shutil
 import psutil
 import winreg
 from typing import Any, Dict, List, Optional, Tuple
@@ -26,6 +27,8 @@ class ComputerEngine:
         "calc": "calc.exe",
         "chrome": "chrome.exe",
         "google chrome": "chrome.exe",
+        "youtube": "https://www.youtube.com",
+        "gemini": "https://gemini.google.com/app",
         "firefox": "firefox.exe",
         "edge": "msedge.exe",
         "microsoft edge": "msedge.exe",
@@ -141,19 +144,30 @@ class ComputerEngine:
         """
         app_lower = app_name.lower().strip()
 
-        # Check known aliases
+        # Check known aliases. Executable aliases are only shortcuts to a
+        # lookup, not proof that the executable is installed. If an alias such
+        # as chrome.exe is not on PATH, continue through registry and Start Menu
+        # discovery instead of returning an unverified command.
         if app_lower in self.APP_ALIASES:
             cmd = self.APP_ALIASES[app_lower]
+            command_lower = str(cmd).casefold()
             if cmd.endswith(".msc"):
                 return cmd, "msc"
-            elif cmd.endswith(":"):
+            if command_lower.startswith(("http://", "https://", "shell:", "ms-")) or cmd.endswith(":"):
                 return cmd, "protocol"
-            elif cmd == "explorer.exe":
-                # Special handling for File Explorer - can open a specific folder
+            if cmd == "explorer.exe":
                 if target_path:
                     return f'explorer.exe "{target_path}"', "explorer"
                 return cmd, "explorer"
-            return cmd, "exe"
+            resolved_alias = shutil.which(cmd)
+            if resolved_alias:
+                return resolved_alias, "exe"
+            try:
+                if Path(cmd).is_file():
+                    return str(Path(cmd)), "exe"
+            except OSError:
+                pass
+            # Continue with registry, Start Menu, packaged-app and installed-app lookup.
 
         # Handle File Explorer variations
         if "explorer" in app_lower or ("file" in app_lower and "explorer" in app_lower):
@@ -279,7 +293,27 @@ class ComputerEngine:
                     command = icon_target
                 except OSError:
                     continue
-            elif app_type not in {"start_menu", "path", "packaged", "alias", "running"}:
+            elif app_type == "alias":
+                # An alias is not an installed application by itself. Accept
+                # fixed Windows protocol/console identifiers, or an executable
+                # that Windows can actually locate.
+                command_lower = command.casefold()
+                if not (
+                    command_lower.startswith(("http://", "https://", "shell:", "ms-"))
+                    or command.endswith(":")
+                    or command_lower.endswith(".msc")
+                    or command_lower == "explorer.exe"
+                ):
+                    resolved_alias = shutil.which(command)
+                    if not resolved_alias:
+                        try:
+                            if not Path(command).is_file():
+                                continue
+                        except OSError:
+                            continue
+                    else:
+                        command = resolved_alias
+            elif app_type not in {"start_menu", "path", "packaged", "running"}:
                 continue
 
             normalized_name = normalize_name(display_name)

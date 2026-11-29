@@ -4,20 +4,26 @@ from __future__ import annotations
 import difflib
 import re
 
-# Curated names are intentionally limited to common desktop applications and commands.
+# This list is a lightweight first pass. The voice app-command interpreter also
+# consults the dynamically discovered Windows application catalog.
 APP_NAMES = [
-    "Chrome", "Microsoft Edge", "Firefox", "Notepad", "Notepad++", "Calculator",
-    "File Explorer", "Visual Studio Code", "VS Code", "Task Manager", "Settings",
-    "PowerShell", "Command Prompt", "Terminal", "Paint", "Word", "Excel",
-    "PowerPoint", "Discord", "Spotify", "Steam", "LM Studio",
+    "YouTube", "Chrome", "Google Chrome", "Microsoft Edge", "Firefox", "Gemini",
+    "Notepad", "Notepad++", "Calculator", "File Explorer", "Visual Studio Code",
+    "VS Code", "Task Manager", "Settings", "PowerShell", "Command Prompt",
+    "Terminal", "Paint", "Word", "Excel", "PowerPoint", "Discord", "Spotify",
+    "Steam", "LM Studio",
 ]
 ALIASES = {
-    "crome": "Chrome", "chrom": "Chrome", "chorome": "Chrome", "google chrome": "Chrome",
+    "you tube": "YouTube", "you to": "YouTube", "utube": "YouTube",
+    "crome": "Chrome", "crom": "Chrome", "chrom": "Chrome", "chorome": "Chrome",
+    "google chrome": "Google Chrome", "chrome browser": "Chrome",
     "not pad": "Notepad", "note pad": "Notepad", "notepadd": "Notepad",
     "file explore": "File Explorer", "file explorer": "File Explorer",
     "visual studio code": "Visual Studio Code", "vs code": "VS Code",
+    "gem in ai": "Gemini", "gemini ai": "Gemini", "google gemini": "Gemini",
 }
-ACTION = re.compile(r"\b(open|launch|start|run|close|focus|switch to)\s+(.+)$", re.I)
+ACTION = re.compile(r"\b(open|launch|start|run|close|focus|switch to|use)\s+(.+)$", re.I)
+SPELLED_LETTERS = re.compile(r"(?<![A-Za-z])(?:[A-Za-z]\s+){2,}[A-Za-z](?![A-Za-z])")
 
 
 def correct_voice_transcript(text: str) -> str:
@@ -29,10 +35,10 @@ def correct_voice_transcript(text: str) -> str:
     if not match:
         return original
     action, target = match.group(1), match.group(2).strip().strip(" .!?")
-    # ASR often emits individually spaced letters (e.g. "C R O M E").
-    compact = re.sub(r"(?i)(?<!\w)(?:[a-z]\s+){2,}[a-z](?!\w)",
-                     lambda m: re.sub(r"\s+", "", m.group(0)), target)
-    candidate = compact.casefold()
+    target = SPELLED_LETTERS.sub(
+        lambda item: re.sub(r"\s+", "", item.group(0)), target
+    )
+    candidate = target.casefold()
     replacement = ALIASES.get(candidate)
     if replacement is None:
         choices = {name.casefold(): name for name in APP_NAMES}

@@ -311,8 +311,10 @@ class VoicePipeline:
                     len(speech_chunks),
                     len(transcript),
                 )
-                from alice.voice.transcript_corrector import correct_voice_transcript
-                return correct_voice_transcript(transcript)
+                # Preserve the exact ASR output. Context-aware correction and
+                # command interpretation run in RuntimeWorker, where recent
+                # conversation and the installed-app catalog are available.
+                return transcript
             except Exception as exc:
                 # VAD is optional at runtime: an unavailable download or ONNX
                 # runtime falls back to Faster-Whisper's built-in VAD.
@@ -325,8 +327,9 @@ class VoicePipeline:
         with self._transcribe_lock:
             transcript = self._transcribe_chunk(model, audio, use_builtin_vad=True)
         logger.info("Speech recognition completed (%d characters)", len(transcript))
-        from alice.voice.transcript_corrector import correct_voice_transcript
-        return correct_voice_transcript(transcript)
+        # Preserve the exact ASR output for diagnostics; the voice command
+        # stage corrects it after transcription using the local model and app catalog.
+        return transcript
 
     def speak(self, text: str) -> None:
         """Speak locally with Kokoro; fall back to Piper, then Windows SAPI."""
