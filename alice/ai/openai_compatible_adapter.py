@@ -37,10 +37,16 @@ class OpenAICompatibleAdapter(AIProvider):
         self.temperature = float(getattr(ai, "temperature", 0.7))
         self.max_tokens = int(getattr(ai, "max_tokens", 1024) or 1024)
         self.tools_enabled = bool(getattr(ai, "api_supports_tools", True))
-        self.api_key = (
-            str(api_key_override) if api_key_override is not None
-            else unprotect_secret(getattr(ai, "api_key_protected", "") or "")
-        )
+        self.credential_error: Optional[str] = None
+        try:
+            self.api_key = (
+                str(api_key_override) if api_key_override is not None
+                else unprotect_secret(getattr(ai, "api_key_protected", "") or "")
+            )
+        except Exception as exc:
+            # Keep the dashboard launchable; surface the error when API mode is tested.
+            self.api_key = ""
+            self.credential_error = str(exc)
         self.runtime_running = False
         self.model_loaded = False
         self.current_model: Optional[str] = None
@@ -98,6 +104,8 @@ class OpenAICompatibleAdapter(AIProvider):
     def start_runtime(self) -> bool:
         """Verify credentials and model catalogue without generating tokens."""
         try:
+            if self.credential_error:
+                raise OpenAICompatibleError(self.credential_error)
             if not self.model_name:
                 raise OpenAICompatibleError("Enter an API model ID in ALICE Settings.")
             self._validate_base_url()
