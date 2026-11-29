@@ -61,6 +61,19 @@ class WakeWordDetector:
         width = len(target)
         return any(words[index:index + width] == target for index in range(len(words) - width + 1))
 
+    @staticmethod
+    def has_trailing_speech(transcript: str, phrase: str) -> bool:
+        """Whether the recognized wake phrase is followed by command words."""
+        words = re.findall(r"[a-z0-9]+", transcript.casefold())
+        target = re.findall(r"[a-z0-9]+", phrase.casefold())
+        if not target:
+            return False
+        width = len(target)
+        for index in range(len(words) - width + 1):
+            if words[index:index + width] == target:
+                return index + width < len(words)
+        return False
+
     def start(self) -> bool:
         if self.listening:
             return True
@@ -163,7 +176,12 @@ class WakeWordDetector:
                         self.listening = False
                         callback = self._callback
                         if callback:
-                            callback()
+                            try:
+                                callback(transcript)
+                            except TypeError:
+                                # Preserve compatibility with callbacks written
+                                # for the original no-argument wake event.
+                                callback()
                         break
         except Exception as exc:
             self.last_error = str(exc)

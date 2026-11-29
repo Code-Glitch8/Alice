@@ -20,3 +20,10 @@ def test_multi_word_wake_phrase():
     assert WakeWordDetector._contains_phrase(
         "hello hey jarvis please listen", "hey jarvis"
     )
+
+
+def test_wake_phrase_can_carry_a_command_in_the_same_utterance():
+    assert WakeWordDetector.has_trailing_speech("Alice stop", "alice")
+    assert WakeWordDetector.has_trailing_speech("Hey Alice, turn off", "alice")
+    assert WakeWordDetector.has_trailing_speech("Hey Jarvis open Chrome", "hey jarvis")
+    assert not WakeWordDetector.has_trailing_speech("Hey Alice", "alice")

@@ -22,6 +22,7 @@ class RuntimeWorker(QThread):
     error = Signal(str)
     state_changed = Signal(str)
     hotkey_activated = Signal()
+    wake_transcript = Signal(str)
     wake_word_paused = Signal()
     confirmation_requested = Signal(str, object)
     voice_diagnostics = Signal(object)
@@ -241,7 +242,19 @@ class RuntimeWorker(QThread):
         if future is not None and not future.done():
             future.cancel()
 
-    def _on_wake_word_detected(self) -> None:
+    def _on_wake_word_detected(self, transcript: str = "") -> None:
+        # If the same utterance contains words after the wake phrase, keep and
+        # route that transcript instead of discarding the command while opening
+        # a second recording window.
+        if (
+            transcript
+            and self.wake_detector is not None
+            and self.wake_detector.has_trailing_speech(
+                transcript, self.config.voice.wake_word
+            )
+        ):
+            self.wake_transcript.emit(transcript.strip())
+            return
         self.hotkey_activated.emit()
 
     def pause_wake_word(self) -> None:

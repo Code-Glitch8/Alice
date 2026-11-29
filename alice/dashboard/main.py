@@ -516,7 +516,7 @@ class Dashboard(QMainWindow):
         self.orb_start_checkbox = QCheckBox("Show Orb when ALICE starts")
         self.orb_start_checkbox.setChecked(self.orb_prefs.start_with_alice)
         self.orb_unload_checkbox = QCheckBox("Unload the model when the Orb is hidden")
-        self.orb_unload_checkbox.setChecked(self.ui_settings.value("unload_on_hide", False, type=bool))
+        self.orb_unload_checkbox.setChecked(self.ui_settings.value("unload_on_hide_v2", False, type=bool))
         self.orb_size_slider = self._slider(64, 240, self.orb_prefs.size)
         self.orb_opacity_slider = self._slider(30, 100, int(self.orb_prefs.opacity * 100))
         self.orb_intensity_slider = self._slider(0, 100, int(self.orb_prefs.intensity * 100))
@@ -855,6 +855,8 @@ class Dashboard(QMainWindow):
         if hasattr(self.runtime_worker, "voice_diagnostics"):
             self.runtime_worker.voice_diagnostics.connect(self._on_voice_diagnostics)
         self.runtime_worker.hotkey_activated.connect(self._activate_voice)
+        if hasattr(self.runtime_worker, "wake_transcript"):
+            self.runtime_worker.wake_transcript.connect(self._on_wake_word_transcript)
         self.runtime_worker.wake_word_paused.connect(self._begin_voice_recording)
 
     def _on_runtime_ready(self, connected: bool, detail: str) -> None:
@@ -1029,6 +1031,17 @@ class Dashboard(QMainWindow):
         payload["approved"] = approved
         payload["event"].set()
 
+    def _on_wake_word_transcript(self, text: str) -> None:
+        """Process words spoken after the wake phrase in that same utterance."""
+        if not self.voice_gate():
+            return
+        command = match_shutdown_command(text)
+        self._on_transcription(text)
+        # A power-off command must leave wake listening stopped. Ordinary
+        # commands re-arm it so the existing always-available workflow remains.
+        if command is None and self.runtime_worker and self.voice_gate():
+            self.runtime_worker.resume_wake_word()
+
     def _activate_voice(self) -> None:
         if not self.voice_gate():
             return   # ALICE was powered off: hotkey/wake word must not start the mic
@@ -1141,7 +1154,7 @@ class Dashboard(QMainWindow):
             self._apply_orb_prefs_live()
             self.orb_prefs.enabled = self.orb_enable_checkbox.isChecked()
             self.orb_prefs.start_with_alice = self.orb_start_checkbox.isChecked()
-            self.ui_settings.setValue("unload_on_hide", self.orb_unload_checkbox.isChecked())
+            self.ui_settings.setValue("unload_on_hide_v2", self.orb_unload_checkbox.isChecked())
             self.ui_settings.setValue("animated_bg", self.bg_checkbox.isChecked())
             self.orb_prefs.s.sync(); self.ui_settings.sync()
             self._refresh_permissions(); self._update_mic_chip()

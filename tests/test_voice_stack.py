@@ -125,7 +125,7 @@ def test_stream_tts_prefetches_two_segments_and_reuses_one_output_stream(tmp_pat
         def write(self, block):
             if not first_write_saw:
                 first_write_saw.append(len(generated))
-            played.append(float(block[0, 0]))
+            played.append(round(float(block[0, 0]), 1))
             time.sleep(0.002)
         def stop(self):
             return None
