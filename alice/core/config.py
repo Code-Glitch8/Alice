@@ -39,6 +39,13 @@ class AIConfig:
     auto_start_runtime: bool = True
     temperature: float = 0.7
     max_tokens: int = 3072
+    # Provider selection changes only LLM inference; desktop tools always execute locally.
+    provider_mode: str = "offline"  # offline | api
+    api_base_url: str = ""
+    api_model: str = ""
+    api_key_protected: str = ""  # Windows DPAPI ciphertext; never store a raw key here.
+    api_timeout: int = 45
+    api_supports_tools: bool = True
 
 
 @dataclass
