@@ -22,9 +22,14 @@ class FakeAdapter:
         self.unload_calls = 0
         self.stop_calls = 0
         self.stop_server_requested = False
+        self._server_stopped_by_alice = False
         self.last_error = None
 
     def start_runtime(self):
+        if self._server_stopped_by_alice:
+            # Simulate the real adapter restarting the local service via lms.
+            self.server_up = True
+            self._server_stopped_by_alice = False
         if not self.server_up:
             self.last_error = "LM Studio is not available."
         return self.server_up
@@ -59,6 +64,7 @@ class FakeAdapter:
         self.stop_calls += 1
         self.stop_server_requested = bool(stop_server)
         self.server_up = not stop_server
+        self._server_stopped_by_alice = bool(stop_server)
         return True
 
 

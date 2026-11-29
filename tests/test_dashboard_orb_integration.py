@@ -280,16 +280,43 @@ def test_failed_unload_shows_error(env):
     assert wait(lambda: dash.ui_controller.current_state() == OrbState.ERROR)
 
 
-def test_hiding_orb_keeps_app_and_dashboard_alive_and_unloads(env, app):
+def test_hiding_orb_keeps_app_dashboard_and_model_loaded_by_default(env, app):
     adapter = FakeAdapter()
     dash, _, _ = env(adapter)
     dash.show()
     dash.ui_controller.start_alice()
     assert wait(lambda: dash.ui_controller.current_state() == OrbState.READY)
     dash.orb_overlay.hide_orb()
-    assert wait(lambda: adapter.unload_calls == 1)
+    QTest.qWait(150)
+    assert adapter.unload_calls == 0 and adapter.loaded is True
     assert dash.isVisible() and QApplication.instance() is app
 
+
+
+
+def test_closing_dashboard_keeps_visible_orb_and_runtime_alive(env):
+    adapter = FakeAdapter()
+    dash, worker, _ = env(adapter)
+    dash.show()
+    dash.ui_controller.start_alice()
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.READY)
+    dash.close()
+    QTest.qWait(80)
+    assert not dash.isVisible()
+    assert dash.orb_overlay.isVisible()
+    assert worker.isRunning()
+    assert adapter.loaded is True
+
+
+def test_wake_phrase_command_is_forwarded_without_a_second_recording(env):
+    adapter = FakeAdapter()
+    dash, worker, _ = env(adapter)
+    dash.ui_controller.start_alice()
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.READY)
+    dash._on_wake_word_transcript("Alice stop")
+    assert wait(lambda: dash.ui_controller.current_state() == OrbState.OFF)
+    assert adapter.unload_calls == 1
+    assert dash.voice_pipeline.starts == 0
 
 def test_settings_save_preserves_values_and_persists_orb_prefs(env):
     dash, _, config = env()
