@@ -590,6 +590,19 @@ class Dashboard(QMainWindow):
         form.addRow("Wake phrase", self.wakeword_edit)
         form.addRow("Voice activation shortcut", self.shortcut_edit); body.addWidget(card)
 
+        # Local agent memory is explicit opt-in and can be disabled independently.
+        card, form = self._form_card(
+            "Agent Memory",
+            "Save only facts or preferences you explicitly ask ALICE to remember. Stored locally under ALICE_HOME."
+        )
+        self.save_memory_checkbox = QCheckBox("Allow ALICE to save explicit, non-sensitive memories")
+        self.save_memory_checkbox.setChecked(bool(getattr(self.config.privacy, "save_memory", True)))
+        form.addRow(self.save_memory_checkbox)
+        form.addRow(muted_label(
+            "Passwords, API keys, tokens, one-time codes, and sensitive personal or financial details are rejected."
+        ))
+        body.addWidget(card)
+
         # Orb appearance
         card, form = self._form_card("Orb Appearance", "The floating ALICE Orb. Saved on this PC, applied instantly.")
         self.orb_enable_checkbox = QCheckBox("Enable Orb"); self.orb_enable_checkbox.setChecked(self.orb_prefs.enabled)
@@ -1298,6 +1311,7 @@ class Dashboard(QMainWindow):
             self.config.ai.api_model = self.api_model_edit.text().strip()
             self.config.ai.api_timeout = self.api_timeout_spin.value()
             self.config.ai.api_supports_tools = self.api_tool_calls_checkbox.isChecked()
+            self.config.privacy.save_memory = self.save_memory_checkbox.isChecked()
             if not self.config.ai.base_url or not self.config.ai.model_name:
                 raise ValueError("Local LM Studio URL and model name cannot be empty.")
             if self.config.ai.provider_mode == "api":
