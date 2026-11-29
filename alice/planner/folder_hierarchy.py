@@ -1,0 +1,70 @@
+"""Normalize natural-language folder-tree requests for ALICE's deterministic planner.
+
+This is deliberately a narrow parser: it handles explicit, named sibling folders
+without asking the LLM to infer filesystem structure.
+"""
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+
+_COUNT_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+
+
+def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
+    """Convert an explicit 'inside it there should be N folders: ...' request
+    into the canonical phrasing already understood by the legacy tree parser.
+
+    Returns None when the request is not an unambiguous named folder tree.
+    """
+    if not isinstance(intent, str) or not intent.strip():
+        return None
+
+    pattern = re.compile(
+        r"\\b(?:create|make)\\s+(?:a\\s+)?folder\\s+(?:named|called)\\s+"
+        r"(?P<root>.+?)"
+        r"(?P<location>\\s+(?:on|in)\\s+(?:my\\s+)?(?:desktop|documents|downloads))?"
+        r"\\s+(?:and\\s+)?inside(?:\\s+of)?\\s+"
+        r"(?:it|that\\s+folder|the\\s+new\\s+folder|the\\s+folder)"
+        r"\\s*(?:,?\\s*(?:there\\s+(?:should|must|need(?:s)?\\s+to|will)\\s+be)\\s*)?"
+        r"(?:(?:exactly|a\\s+total\\s+of)\\s+)?"
+        r"(?P<count>\\d+|one|two|three|four|five|six|seven|eight|nine|ten)?\\s*"
+        r"(?:new\\s+)?(?:sub)?folders?\\s*(?:named|called)?\\s*[:\\-]\\s*"
+        r"(?P<names>.+?)\\s*[.!?]*$",
+        re.IGNORECASE | re.DOTALL,
+    )
+    match = pattern.search(intent.strip())
+    if not match:
+        return None
+
+    root_name = match.group("root").strip().strip("\\\"' ,;.")
+    names_text = match.group("names").strip().strip(" ,;.")
+    if not root_name or not names_text:
+        return None
+
+    names = []
+    for item in re.split(r"\\s*,\\s*|\\s+(?:and|or)\\s+|\\s*&\\s*", names_text, flags=re.IGNORECASE):
+        name = re.sub(r"^\\s*(?:and|or)\\s+", "", item, flags=re.IGNORECASE)
+        name = name.strip().strip("\\\"' ")
+        if name:
+            names.append(name)
+
+    if not names or len({name.casefold() for name in names}) != len(names):
+        return None
+
+    count_token = (match.group("count") or "").casefold()
+    expected_count = int(count_token) if count_token.isdigit() else _COUNT_WORDS.get(count_token)
+    if expected_count is not None and expected_count != len(names):
+        return None
+
+    location = (match.group("location") or "").strip()
+    # The legacy parser recognizes this canonical "with folders named ... inside it"
+    # form and already resolves Desktop/Documents/Downloads correctly.
+    return (
+        f"Create a folder named {root_name}{location} "
+        f"with folders named {', '.join(names)} inside it"
+    )
