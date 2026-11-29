@@ -48,7 +48,7 @@ def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
     # legacy parser, which uses that suffix to resolve Desktop/Documents/etc.
     if not location:
         suffix = re.search(
-            r"\\s+(?:on|in)\\s+(?:my\\s+)?(desktop|documents|downloads)\\s*$",
+            r"\s+(?:on|in)\s+(?:my\s+)?(desktop|documents|downloads)\s*$",
             root_name, re.IGNORECASE,
         )
         if suffix:
