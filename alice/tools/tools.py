@@ -352,7 +352,9 @@ class CreateFolderTool(Tool):
                             return fallback_path / rest if rest else fallback_path
 
         # Final fallback: use current directory's parent
-        return Path(pa    def execute(self, **kwargs) -> dict:
+        return Path(path).resolve() if Path(path).is_absolute() else Path.cwd() / path
+
+    def execute(self, **kwargs) -> dict:
         """Create a root folder and all requested relative subfolder paths.
 
         Args:
