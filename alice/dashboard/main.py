@@ -974,8 +974,9 @@ class Dashboard(QMainWindow):
 
     def _on_runtime_ready(self, connected: bool, detail: str) -> None:
         self._lm_connected = bool(connected)
-        self.status_label.setText("Connected" if connected else "Offline — LM Studio")
-        self.chip_lm.set("LM Studio: connected" if connected else "LM Studio: offline",
+        provider_name = "API provider" if str(getattr(self.config.ai, "provider_mode", "offline")).lower() == "api" else "LM Studio"
+        self.status_label.setText("Connected" if connected else f"Offline — {provider_name}")
+        self.chip_lm.set(f"{provider_name}: connected" if connected else f"{provider_name}: offline",
                          "ok" if connected else "error")
         self.side_ai.set("AI: connected" if connected else "AI: offline", "ok" if connected else "error")
         self._append_chat("alice", detail)
@@ -1364,7 +1365,10 @@ class Dashboard(QMainWindow):
         self.model_card.set_value(loaded or self.config.ai.model_name,
                                   "Loaded and ready" if loaded else "Configured model (not loaded)")
         conn = {True: "Connected", False: "Offline", None: "Checking…"}[self._lm_connected]
-        self.runtime_card.set_value(conn, str(self.config.ai.base_url))
+        provider_mode = str(getattr(self.config.ai, "provider_mode", "offline")).lower()
+        provider_name = "API provider" if provider_mode == "api" else "LM Studio"
+        provider_url = getattr(self.config.ai, "api_base_url", "") if provider_mode == "api" else self.config.ai.base_url
+        self.runtime_card.set_value(conn, f"{provider_name} · {provider_url}")
         if self.mute_checkbox.isChecked():
             self.mic_card.set_value("Muted", "Unmute in Settings")
         else:
