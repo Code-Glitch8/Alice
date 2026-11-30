@@ -6,7 +6,9 @@ Audio is held in memory only. No microphone recording is written to disk.
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
+import queue
 import threading
 import time
 from pathlib import Path
@@ -50,6 +52,9 @@ class VoicePipeline:
         self._vad_lock = threading.Lock()
         self._tts = None
         self._tts_lock = threading.Lock()
+        self._audio_api_instance = None
+        self._last_stt_engine = "local (not loaded)"
+        self._last_tts_engine = "local (lazy)"
         self.last_error: Optional[str] = None
 
     def set_partial_transcript_callback(self, callback) -> None:
@@ -60,6 +65,61 @@ class VoicePipeline:
         """Set a callback fired when speech interrupts ALICE's playback."""
         self._interrupt_callback = callback
 
+    def _audio_api(self):
+        """Create the remote audio client lazily; this does not load local models."""
+        if self._audio_api_instance is None:
+            from alice.voice.audio_api import AudioAPI
+            self._audio_api_instance = AudioAPI(self.config)
+        return self._audio_api_instance
+
+    def _audio_api_is_configured(self, capability: str) -> bool:
+        voice = getattr(self.config, "voice", None)
+        if not voice or not bool(getattr(voice, "audio_api_enabled", True)):
+            return False
+        if not str(getattr(voice, "audio_api_base_url", "") or "").strip():
+            return False
+        field = "audio_stt_model" if capability == "stt" else "audio_tts_model"
+        return bool(str(getattr(voice, field, "") or "").strip())
+
+    def _release_local_stt(self) -> None:
+        """Release Faster-Whisper after the remote STT path succeeds."""
+        with self._model_lock:
+            if self._model is not None:
+                self._model = None
+                gc.collect()
+                logger.info("Released local Faster-Whisper after successful API transcription")
+
+    def _release_local_tts(self) -> None:
+        """Release Kokoro if API speech generation has recovered."""
+        local_tts, self._tts = self._tts, None
+        if local_tts is not None:
+            try:
+                unload = getattr(local_tts, "unload", None)
+                if callable(unload):
+                    unload()
+            except Exception:
+                logger.debug("Could not unload local TTS engine", exc_info=True)
+            gc.collect()
+
+    def _play_remote_audio(self, text: str, *, on_level=None) -> None:
+        """Generate speech through the selected API and play its WAV response."""
+        client = self._audio_api()
+        speed = float(getattr(self.config.voice, "tts_rate", 150) or 150) / 150.0
+        samples, sample_rate = client.synthesize(text, speed=speed)
+        if not self.speaking:
+            return
+        import sounddevice as sd
+        if on_level is not None:
+            try:
+                peak = float(np.max(np.abs(samples))) if samples.size else 0.0
+                on_level(max(0.0, min(1.0, peak)))
+            except Exception:
+                pass
+        self._start_interrupt_monitor()
+        sd.play(samples, sample_rate, blocking=True)
+        self._last_tts_engine = f"API · {client.tts_model}"
+        self._release_local_tts()
+
     def _partial_transcription_loop(self, stop_event=None) -> None:
         """Refresh a rolling-window Whisper hypothesis while the mic is open.
 
@@ -67,6 +127,11 @@ class VoicePipeline:
         revisable partial hypotheses from overlapping recent audio windows.
         The final full-utterance transcript remains authoritative.
         """
+        # Do not instantiate Faster-Whisper just to display partial text when
+        # an API transcription model is configured. The final API request is
+        # attempted after recording stops; local Whisper is loaded only on failure.
+        if self._audio_api_is_configured("stt"):
+            return
         last_signature = None
         stop_event = stop_event or self._partial_stop
         while not stop_event.wait(1.1):
@@ -337,7 +402,22 @@ class VoicePipeline:
         if float(np.max(np.abs(audio))) < 0.004:
             return ""
 
+        if self._audio_api_is_configured("stt"):
+            try:
+                client = self._audio_api()
+                transcript = client.transcribe(audio, self.SAMPLE_RATE)
+                self._release_local_stt()
+                self._last_stt_engine = f"API · {client.stt_model}"
+                self.last_error = None
+                logger.info("Speech recognition completed with audio API (%d characters)", len(transcript))
+                return transcript
+            except Exception as exc:
+                self.last_error = f"Audio API STT failed; switched to local recognition: {exc}"
+                logger.warning(self.last_error)
+
+        # This is the first point at which the local STT model is loaded.
         model = self._get_model()
+        self._last_stt_engine = f"Faster-Whisper · {getattr(self.config.voice, 'stt_model', 'small')}"
         if bool(getattr(self.config.voice, "voice_activity_detection", True)):
             try:
                 speech_chunks = self._get_vad().split_audio(audio)
@@ -377,7 +457,7 @@ class VoicePipeline:
         return transcript
 
     def speak(self, text: str) -> None:
-        """Speak locally with Kokoro; fall back to Piper, then Windows SAPI."""
+        """Use online TTS first, then lazily load local Kokoro/Piper/SAPI on failure."""
         text = str(text or "").strip()
         if not text:
             return
@@ -387,7 +467,18 @@ class VoicePipeline:
                 return
             self.speaking = True
         self.output_audio_level = 0.0
+        api_error = None
         try:
+            if self._audio_api_is_configured("tts"):
+                try:
+                    self._play_remote_audio(text)
+                    self.last_error = None
+                    return
+                except Exception as exc:
+                    api_error = exc
+                    self.last_error = f"Audio API TTS failed; switched to local speech: {exc}"
+                    logger.warning(self.last_error)
+
             from alice.voice.tts import LocalTTS
             if self._tts is None:
                 self._tts = LocalTTS(self.config)
@@ -398,6 +489,9 @@ class VoicePipeline:
                     self, "output_audio_level", max(0.0, min(1.0, float(level)))
                 ),
             ))
+            self._last_tts_engine = getattr(self._tts, "engine", "local")
+            if api_error is not None:
+                self.last_error = f"Online TTS unavailable; local fallback used. {api_error}"
         except Exception as exc:
             self.last_error = str(exc)
             logger.exception("Text-to-speech failed")
@@ -407,14 +501,47 @@ class VoicePipeline:
             self.speaking = False
 
     def speak_stream(self, text_queue, cancel_event) -> None:
-        """Play a streamed answer using the TTS engine's two-segment audio buffer."""
+        """Use one API synthesis request for a streamed answer, then local streaming fallback."""
         with self._tts_lock:
             if self.speaking:
                 logger.debug("Ignoring overlapping streamed speech request")
                 return
             self.speaking = True
         self.output_audio_level = 0.0
+        api_error = None
         try:
+            if self._audio_api_is_configured("tts"):
+                parts = []
+                while not cancel_event.is_set():
+                    try:
+                        chunk = text_queue.get(timeout=0.15)
+                    except queue.Empty:
+                        continue
+                    if chunk is None:
+                        break
+                    chunk = str(chunk).strip()
+                    if chunk:
+                        parts.append(chunk)
+                if cancel_event.is_set():
+                    return
+                complete_text = " ".join(parts).strip()
+                if complete_text:
+                    try:
+                        self._play_remote_audio(complete_text)
+                        self.last_error = None
+                        return
+                    except Exception as exc:
+                        api_error = exc
+                        self.last_error = f"Audio API TTS failed; switched to local speech: {exc}"
+                        logger.warning(self.last_error)
+                # Keep a complete local fallback even if the API failed after
+                # the streamed text had already been consumed from the queue.
+                fallback_queue = queue.Queue()
+                for part in parts:
+                    fallback_queue.put(part)
+                fallback_queue.put(None)
+                text_queue = fallback_queue
+
             from alice.voice.tts import LocalTTS
             if self._tts is None:
                 self._tts = LocalTTS(self.config)
@@ -426,6 +553,9 @@ class VoicePipeline:
                     self, "output_audio_level", max(0.0, min(1.0, float(level)))
                 ),
             )
+            self._last_tts_engine = getattr(self._tts, "engine", "local")
+            if api_error is not None:
+                self.last_error = f"Online TTS unavailable; local fallback used. {api_error}"
         except Exception as exc:
             self.last_error = str(exc)
             logger.exception("Streamed text-to-speech failed")
@@ -438,6 +568,12 @@ class VoicePipeline:
         self._stop_interrupt_monitor()
         if self._tts is not None:
             self._tts.stop()
+        # Also stop remote WAV playback, which does not own a LocalTTS instance.
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
         self.speaking = False
         self.output_audio_level = 0.0
 
@@ -461,5 +597,6 @@ class VoicePipeline:
             "last_error": self.last_error,
             "buffered_audio": bool(self._frames),
             "vad": "silero" if bool(getattr(self.config.voice, "voice_activity_detection", True)) else "whisper",
-            "tts_engine": getattr(self._tts, "engine", "kokoro (lazy)"),
+            "stt_engine": self._last_stt_engine,
+            "tts_engine": self._last_tts_engine if self._tts is None else getattr(self._tts, "engine", self._last_tts_engine),
         }
