@@ -27,8 +27,8 @@ RestartApplications=no
 Source: "..\dist\ALICE\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\ALICE"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\ALICE"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\ALICE"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\ALICE"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 Name: "{group}\Uninstall ALICE"; Filename: "{uninstallexe}"
 
 [Tasks]
