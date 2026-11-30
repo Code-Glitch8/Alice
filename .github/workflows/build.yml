@@ -72,7 +72,7 @@ jobs:
       - name: Build ALICE desktop GUI
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --name ALICE `
+          pyinstaller --noconfirm --clean --onedir --windowed --name ALICE --icon "assets/alice.ico" `
             --collect-all PySide6 `
             --collect-all faster_whisper `
             --collect-all ctranslate2 `
