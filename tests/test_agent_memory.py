@@ -50,3 +50,39 @@ def test_memory_update_replaces_existing_key_without_duplicates(tmp_path):
     result = memory.recall("theme")
     assert len(result["memories"]) == 1
     assert result["memories"][0]["value"] == "Light"
+
+
+def test_starter_profile_is_seeded_only_once_and_stays_local(tmp_path):
+    memory = AgentMemory(tmp_path)
+
+    first = memory.seed_starter_profile()
+    second = memory.seed_starter_profile()
+
+    assert first["status"] == "success"
+    assert first["count"] >= 3
+    assert second["status"] == "skipped"
+    listed = memory.list_memories()
+    assert listed["status"] == "success"
+    assert listed["count"] == first["count"]
+    assert any(item["key"] == "Ongoing projects" for item in listed["memories"])
+
+
+def test_starter_profile_respects_disabled_memory(tmp_path):
+    memory = AgentMemory(tmp_path, enabled=False)
+
+    assert memory.seed_starter_profile()["status"] == "blocked"
+    assert not (tmp_path / "agent_memory.json").exists()
+
+
+def test_memory_can_be_inspected_updated_and_forgotten(tmp_path):
+    memory = AgentMemory(tmp_path)
+    memory.remember("Project tree", "ALICE project folders live under Desktop/ALICE.", "projects")
+
+    assert memory.list_memories()["count"] == 1
+    memory.remember("Project tree", "ALICE now uses Desktop/ALICE with app, docs, and tests.", "projects")
+    assert memory.recall("ALICE project tree")["memories"][0]["value"].endswith("app, docs, and tests.")
+
+    forgotten = memory.forget("Project tree")
+    assert forgotten["status"] == "success"
+    assert memory.list_memories()["count"] == 0
+    assert memory.forget("Project tree")["status"] == "not_found"
