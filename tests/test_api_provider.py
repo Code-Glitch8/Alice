@@ -183,6 +183,7 @@ def test_default_api_endpoint_is_freellmapi_local_gateway():
 
     config = Config()
     assert config.ai.api_base_url == "http://localhost:3001/v1"
+    assert config.ai.api_model == "auto"
 
 
 def test_legacy_openrouter_config_migrates_to_freellmapi(tmp_path):
@@ -201,6 +202,6 @@ def test_legacy_openrouter_config_migrates_to_freellmapi(tmp_path):
 
     migrated = Config.load(config_path)
     assert migrated.ai.api_base_url == "http://localhost:3001/v1"
-    assert migrated.ai.api_model == ""
+    assert migrated.ai.api_model == "auto"
     # Keep the encrypted value so the user can replace it from Settings if needed.
     assert migrated.ai.api_key_protected == "encrypted-existing-key"
