@@ -481,7 +481,7 @@ class Dashboard(QMainWindow):
         self.api_base_url_edit = QLineEdit(str(getattr(self.config.ai, "api_base_url", "")))
         self.api_base_url_edit.setPlaceholderText("https://provider.example/v1")
         self.api_model_edit = QLineEdit(str(getattr(self.config.ai, "api_model", "")))
-        self.api_model_edit.setPlaceholderText("Exact model ID shown by FreeLLMAPI")
+        self.api_model_edit.setPlaceholderText("auto or an exact model ID from FreeLLMAPI /v1/models")
         self.api_model_edit.setToolTip(
             "Enter the exact model ID returned by FreeLLMAPI's /v1/models endpoint."
         )
@@ -700,6 +700,8 @@ class Dashboard(QMainWindow):
         endpoint = str(self.api_preset_combo.currentData() or "").strip()
         if endpoint:
             self.api_base_url_edit.setText(endpoint)
+            if "localhost:3001/v1" in endpoint and not self.api_model_edit.text().strip():
+                self.api_model_edit.setText("auto")
 
     def _test_api_connection(self) -> None:
         base_url = self.api_base_url_edit.text().strip().rstrip("/")
