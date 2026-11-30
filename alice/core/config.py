@@ -343,4 +343,6 @@ class Config:
             config.ai.api_base_url = "http://localhost:3001/v1"
             if str(getattr(config.ai, "api_model", "") or "").casefold() == "openrouter/free":
                 config.ai.api_model = ""
+        elif not legacy_api_url.strip():
+            config.ai.api_base_url = "http://localhost:3001/v1"
         return config
