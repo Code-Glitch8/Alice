@@ -1969,6 +1969,56 @@ class RecallInformationTool(Tool):
             return {"status": "error", "error": str(exc), "memories": []}
 
 
+class ListInformationTool(Tool):
+    """List the user's saved local memories for inspection."""
+
+    def __init__(self):
+        super().__init__(
+            "list_information",
+            "List the user's saved ALICE memories so they can inspect what is stored.",
+            required_permission="A",
+        )
+
+    def execute(self, **kwargs) -> dict:
+        try:
+            from alice.core.config import Config
+            from alice.agent.memory import AgentMemory
+            config = Config.load()
+            memory = AgentMemory(
+                config.data_dir,
+                enabled=bool(getattr(config.privacy, "save_memory", True)),
+            )
+            return memory.list_memories(kwargs.get("limit", 100))
+        except Exception as exc:
+            logger.exception("Could not list ALICE memory")
+            return {"status": "error", "error": str(exc), "memories": []}
+
+
+class ForgetInformationTool(Tool):
+    """Remove one saved memory by its exact title."""
+
+    def __init__(self):
+        super().__init__(
+            "forget_information",
+            "Delete one saved ALICE memory by its exact title when the user asks to forget it.",
+            required_permission="A",
+        )
+
+    def execute(self, **kwargs) -> dict:
+        try:
+            from alice.core.config import Config
+            from alice.agent.memory import AgentMemory
+            config = Config.load()
+            memory = AgentMemory(
+                config.data_dir,
+                enabled=bool(getattr(config.privacy, "save_memory", True)),
+            )
+            return memory.forget(kwargs.get("key", ""))
+        except Exception as exc:
+            logger.exception("Could not delete ALICE memory")
+            return {"status": "error", "error": str(exc)}
+
+
 class InspectActiveWindowTool(Tool):
     """Read labels and control types from the currently focused Windows window."""
 
@@ -2131,6 +2181,8 @@ def create_default_tools() -> ToolRegistry:
     # Explicit local memory tools (never store credentials or sensitive personal data)
     registry.register(RememberInformationTool())
     registry.register(RecallInformationTool())
+    registry.register(ListInformationTool())
+    registry.register(ForgetInformationTool())
 
     # Semantic Windows UI Automation (read-only inspection + approved clicks)
     registry.register(InspectActiveWindowTool())
