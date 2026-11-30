@@ -42,7 +42,7 @@ class AIConfig:
     # Provider selection changes only LLM inference; desktop tools always execute locally.
     provider_mode: str = "offline"  # offline | FreeLLMAPI (OpenAI-compatible local gateway)
     api_base_url: str = "http://localhost:3001/v1"
-    api_model: str = ""
+    api_model: str = "auto"
     api_key_protected: str = ""  # Windows DPAPI ciphertext; never store a raw key here.
     api_timeout: int = 45
     api_supports_tools: bool = True
@@ -341,8 +341,10 @@ class Config:
         legacy_api_url = str(getattr(config.ai, "api_base_url", "") or "").casefold()
         if "openrouter.ai" in legacy_api_url:
             config.ai.api_base_url = "http://localhost:3001/v1"
-            if str(getattr(config.ai, "api_model", "") or "").casefold() == "openrouter/free":
-                config.ai.api_model = ""
+            if str(getattr(config.ai, "api_model", "") or "").casefold() in {"", "openrouter/free"}:
+                config.ai.api_model = "auto"
         elif not legacy_api_url.strip():
             config.ai.api_base_url = "http://localhost:3001/v1"
+        if not str(getattr(config.ai, "api_model", "") or "").strip():
+            config.ai.api_model = "auto"
         return config
