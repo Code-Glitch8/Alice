@@ -471,8 +471,8 @@ class Dashboard(QMainWindow):
         form.addRow("Local model", self.model_name_edit)
 
         self.api_preset_combo = QComboBox()
+        self.api_preset_combo.addItem("FreeLLMAPI (local gateway)", "http://localhost:3001/v1")
         self.api_preset_combo.addItem("Custom OpenAI-compatible endpoint", "")
-        self.api_preset_combo.addItem("OpenRouter", "https://openrouter.ai/api/v1")
         self.api_preset_combo.addItem("Groq", "https://api.groq.com/openai/v1")
         self.api_preset_combo.addItem("Cerebras", "https://api.cerebras.ai/v1")
         self.api_preset_combo.addItem("Together AI", "https://api.together.xyz/v1")
@@ -480,10 +480,9 @@ class Dashboard(QMainWindow):
         self.api_base_url_edit = QLineEdit(str(getattr(self.config.ai, "api_base_url", "")))
         self.api_base_url_edit.setPlaceholderText("https://provider.example/v1")
         self.api_model_edit = QLineEdit(str(getattr(self.config.ai, "api_model", "")))
-        self.api_model_edit.setPlaceholderText("Exact model ID · OpenRouter example: openrouter/free")
+        self.api_model_edit.setPlaceholderText("Exact model ID shown by FreeLLMAPI")
         self.api_model_edit.setToolTip(
-            "Enter an exact model ID from your provider. OpenRouter supports the openrouter/free "
-            "router alias, which selects a compatible free model for each request."
+            "Enter the exact model ID returned by FreeLLMAPI's /v1/models endpoint."
         )
         self.api_key_edit = QLineEdit()
         self.api_key_edit.setEchoMode(QLineEdit.Password)
@@ -509,7 +508,7 @@ class Dashboard(QMainWindow):
         form.addRow(self.api_test_button)
         form.addRow(self.api_test_status)
         form.addRow(muted_label(
-            "Use a provider's exact OpenAI-compatible base URL and model ID. Free-tier models, quotas, "
+            "FreeLLMAPI runs locally at http://localhost:3001/v1 by default. Use its exact model ID. Free-tier models, quotas, "
             "and tool-calling support vary by provider and can change. The API key is encrypted with "
             "Windows DPAPI before it is saved. API mode sends conversation context and tool metadata/results "
             "to that provider; desktop actions themselves remain on this PC."
@@ -700,8 +699,6 @@ class Dashboard(QMainWindow):
         endpoint = str(self.api_preset_combo.currentData() or "").strip()
         if endpoint:
             self.api_base_url_edit.setText(endpoint)
-            if "openrouter.ai" in endpoint and not self.api_model_edit.text().strip():
-                self.api_model_edit.setText("openrouter/free")
 
     def _test_api_connection(self) -> None:
         base_url = self.api_base_url_edit.text().strip().rstrip("/")
