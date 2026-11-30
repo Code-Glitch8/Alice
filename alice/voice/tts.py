@@ -8,6 +8,7 @@ Kokoro model assets are downloaded once into ALICE_HOME/voice/models.
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import os
 import queue
@@ -510,6 +511,16 @@ class LocalTTS:
         if self._process and self._process.poll() is None:
             self._process.terminate()
         self._process = None
+
+    def unload(self) -> None:
+        """Release cached neural voice weights after the remote TTS path recovers."""
+        self.stop()
+        with self._kokoro_lock:
+            had_model = self._kokoro is not None
+            self._kokoro = None
+        if had_model:
+            gc.collect()
+            logger.info("Unloaded local Kokoro model after audio API recovery")
 
     def get_voice_info(self) -> Dict[str, Any]:
         return {
