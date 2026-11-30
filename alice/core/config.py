@@ -40,8 +40,8 @@ class AIConfig:
     temperature: float = 0.7
     max_tokens: int = 3072
     # Provider selection changes only LLM inference; desktop tools always execute locally.
-    provider_mode: str = "offline"  # offline | api
-    api_base_url: str = ""
+    provider_mode: str = "offline"  # offline | FreeLLMAPI (OpenAI-compatible local gateway)
+    api_base_url: str = "http://localhost:3001/v1"
     api_model: str = ""
     api_key_protected: str = ""  # Windows DPAPI ciphertext; never store a raw key here.
     api_timeout: int = 45
