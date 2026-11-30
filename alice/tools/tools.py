@@ -1926,6 +1926,11 @@ class RememberInformationTool(Tool):
         )
 
     def execute(self, **kwargs) -> dict:
+        """Args:
+            key: Short stable title for the memory (required).
+            value: Durable, non-sensitive information to remember (required).
+            category: Optional grouping such as project, preference, or workflow.
+        """
         try:
             from alice.core.config import Config
             from alice.agent.memory import AgentMemory
@@ -1955,6 +1960,10 @@ class RecallInformationTool(Tool):
         )
 
     def execute(self, **kwargs) -> dict:
+        """Args:
+            query: Search phrase for relevant saved memories (required).
+            limit: Maximum number of matching memories to return; defaults to 5.
+        """
         try:
             from alice.core.config import Config
             from alice.agent.memory import AgentMemory
@@ -1980,6 +1989,9 @@ class ListInformationTool(Tool):
         )
 
     def execute(self, **kwargs) -> dict:
+        """Args:
+            limit: Maximum number of memories to list; defaults to 100.
+        """
         try:
             from alice.core.config import Config
             from alice.agent.memory import AgentMemory
@@ -2005,6 +2017,9 @@ class ForgetInformationTool(Tool):
         )
 
     def execute(self, **kwargs) -> dict:
+        """Args:
+            key: Exact title of the memory to delete (required).
+        """
         try:
             from alice.core.config import Config
             from alice.agent.memory import AgentMemory
