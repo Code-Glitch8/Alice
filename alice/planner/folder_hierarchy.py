@@ -24,6 +24,32 @@ def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
     if not isinstance(intent, str) or not intent.strip():
         return None
 
+    # Users sometimes repeat the root folder's name:
+    # "Create a folder named test on my desktop inside of the folder test
+    # there should be three folders: main, resources, and documents."
+    # The legacy parser understands "inside it", not the explicitly named
+    # parent. Canonicalize that unambiguous equivalent before parsing.
+    source = intent.strip()
+    root_hint = re.search(
+        r"\b(?:create|make)\s+(?:a\s+)?folder\s+(?:named|called)\s+"
+        r"(?P<root>.+?)"
+        r"(?=\s+(?:on|in)\s+(?:my\s+)?(?:desktop|documents|downloads)\b"
+        r"|\s+(?:and\s+)?inside\b)",
+        source,
+        flags=re.IGNORECASE,
+    )
+    if root_hint:
+        root_hint_name = root_hint.group("root").strip().strip("\"' ,;.")
+        if root_hint_name:
+            named_parent = re.compile(
+                r"\binside(?:\s+of)?\s+(?:the\s+)?folder"
+                r"(?:\s+(?:named|called))?\s+"
+                + re.escape(root_hint_name)
+                + r"(?=\s|[,;:.!?]|$)",
+                flags=re.IGNORECASE,
+            )
+            source, _ = named_parent.subn("inside it", source, count=1)
+
     pattern = re.compile(
         r"\b(?:create|make)\s+(?:a\s+)?folder\s+(?:named|called)\s+"
         r"(?P<root>.+?)"
@@ -37,7 +63,7 @@ def normalize_folder_hierarchy_intent(intent: str) -> Optional[str]:
         r"(?P<names>.+?)\s*[.!?]*$",
         re.IGNORECASE | re.DOTALL,
     )
-    match = pattern.search(intent.strip())
+    match = pattern.search(source)
     if not match:
         return None
 
