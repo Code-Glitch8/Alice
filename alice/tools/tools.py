@@ -1916,12 +1916,12 @@ class ToolDispatcher:
 
 
 class RememberInformationTool(Tool):
-    """Store a non-sensitive fact only when the user explicitly asks ALICE to remember it."""
+    """Store a durable, useful, non-sensitive fact in ALICE local memory."""
 
     def __init__(self):
         super().__init__(
             "remember_information",
-            "Save an explicitly requested non-sensitive preference or fact to ALICE's local memory. Never store credentials or sensitive personal information.",
+            "Save a useful, durable, non-sensitive preference, project detail, decision, or folder structure to ALICE local memory. Never store credentials or sensitive personal information.",
             required_permission="A",
         )
 
@@ -2178,7 +2178,7 @@ def create_default_tools() -> ToolRegistry:
     registry.register(GetClipboardTool())
     registry.register(SetClipboardTool())
 
-    # Explicit local memory tools (never store credentials or sensitive personal data)
+    # Local memory tools (automatic curation is governed by the agent system prompt)
     registry.register(RememberInformationTool())
     registry.register(RecallInformationTool())
     registry.register(ListInformationTool())
