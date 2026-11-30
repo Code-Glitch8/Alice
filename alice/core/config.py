@@ -335,4 +335,12 @@ class Config:
                 config.voice.tts_voice = "af_heart"
         if isinstance(data.get("data_dir"), str) and data["data_dir"].strip():
             config.data_dir = data["data_dir"]
+
+        # Replace a legacy OpenRouter preset with the FreeLLMAPI local gateway.
+        # An old OpenRouter virtual model alias is not a valid FreeLLMAPI model ID.
+        legacy_api_url = str(getattr(config.ai, "api_base_url", "") or "").casefold()
+        if "openrouter.ai" in legacy_api_url:
+            config.ai.api_base_url = "http://localhost:3001/v1"
+            if str(getattr(config.ai, "api_model", "") or "").casefold() == "openrouter/free":
+                config.ai.api_model = ""
         return config
