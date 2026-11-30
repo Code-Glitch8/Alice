@@ -158,7 +158,7 @@ New file tools: `read_file(path)` and `move_file(src, dst)`. File reads are text
 ALICE supports FreeLLMAPI through its OpenAI-compatible local API. Start the FreeLLMAPI desktop/local service, then open ALICE **Settings → AI Provider**, choose **FreeLLMAPI (local gateway)**, and use:
 
 - Base URL: `http://localhost:3001/v1`
-- Model ID: an exact model ID returned by FreeLLMAPI's `/v1/models` endpoint.
+- Model ID: `auto` to use FreeLLMAPI's active fallback chain, or an exact model ID returned by `/v1/models`.
 - API key: the key configured in FreeLLMAPI.
 - Tool calling: enabled when the selected FreeLLMAPI model supports function calling.
 
