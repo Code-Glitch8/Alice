@@ -66,6 +66,15 @@ class VoiceConfig:
     vad_min_silence_ms: int = 220
     auto_stop_silence_ms: int = 2500
     auto_stop_rms_threshold: float = 0.006
+    # Dedicated audio providers are independent of the main chat/agent LLM.
+    # A blank model ID disables that remote capability and keeps local fallback.
+    audio_api_enabled: bool = True
+    audio_api_base_url: str = "http://localhost:3001/v1"
+    audio_api_key_protected: str = ""  # Windows DPAPI ciphertext.
+    audio_stt_model: str = ""
+    audio_tts_model: str = ""
+    audio_tts_voice: str = ""
+    audio_api_timeout: int = 45
 
 
 def get_windows_known_folder_path(folder_id: str) -> Optional[Path]:
