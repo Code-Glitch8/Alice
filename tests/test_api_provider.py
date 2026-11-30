@@ -176,3 +176,10 @@ def test_dpapi_secret_store_encrypts_and_decrypts_on_windows(monkeypatch):
     assert protected.startswith("dpapi:v1:")
     assert "do-not-store-in-plain-text" not in protected
     assert secret_store.unprotect_secret(protected) == "do-not-store-in-plain-text"
+
+
+def test_default_api_endpoint_is_freellmapi_local_gateway():
+    from alice.core.config import Config
+
+    config = Config()
+    assert config.ai.api_base_url == "http://localhost:3001/v1"
