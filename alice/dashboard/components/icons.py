@@ -54,6 +54,25 @@ def make_icon(name: str, color: str = "#8B9AB4", size: int = 22) -> QIcon:
         p.drawPath(path)
     elif name == "stop":
         p.setBrush(QColor(color)); p.drawRoundedRect(QRectF(s * 0.28, s * 0.28, s * 0.44, s * 0.44), 3, 3)
+    elif name == "alice":
+        # ALICE brand mark: midnight rounded square, cyan rings and an A glyph.
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#0C1632"))
+        p.drawRoundedRect(QRectF(s * 0.04, s * 0.04, s * 0.92, s * 0.92), s * 0.25, s * 0.25)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#30B7E8"), max(1.2, s * 0.045), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawEllipse(QRectF(s * 0.16, s * 0.16, s * 0.68, s * 0.68))
+        p.setPen(QPen(QColor("#60B2FF"), max(1.0, s * 0.035), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawEllipse(QRectF(s * 0.25, s * 0.25, s * 0.50, s * 0.50))
+        path = QPainterPath(QPointF(s * 0.28, s * 0.74))
+        path.lineTo(QPointF(s * 0.50, s * 0.25))
+        path.lineTo(QPointF(s * 0.72, s * 0.74))
+        p.setPen(QPen(QColor("#E8F6FF"), max(2.0, s * 0.085), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(path)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#48DCFF"))
+        p.drawRoundedRect(QRectF(s * 0.34, s * 0.49, s * 0.32, s * 0.085), s * 0.04, s * 0.04)
+        p.drawEllipse(QRectF(s * 0.455, s * 0.34, s * 0.09, s * 0.09))
     elif name == "orb":
         c = QPointF(s / 2, s / 2)
         p.drawEllipse(c, s * 0.3, s * 0.3); p.drawEllipse(c, s * 0.12, s * 0.12)
