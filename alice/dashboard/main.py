@@ -86,6 +86,40 @@ class APIProbeWorker(QThread):
             self.api_key = ""
 
 
+class AudioAPIProbeWorker(QThread):
+    """Probe the independent audio gateway without blocking the dashboard."""
+
+    result_ready = Signal(bool, str)
+
+    def __init__(self, base_url: str, api_key: str, timeout: int, parent=None):
+        super().__init__(parent)
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.timeout = max(5, min(30, int(timeout)))
+
+    def run(self) -> None:
+        try:
+            import requests
+            headers = {"Accept": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
+            response = requests.get(
+                f"{self.base_url}/models", headers=headers, timeout=self.timeout
+            )
+            if not response.ok:
+                detail = response.text[:250] or response.reason
+                raise RuntimeError(f"HTTP {response.status_code}: {detail}")
+            payload = response.json()
+            models = payload.get("data", []) if isinstance(payload, dict) else []
+            self.result_ready.emit(
+                True, f"Audio gateway reachable; {len(models)} model(s) listed."
+            )
+        except Exception as exc:
+            self.result_ready.emit(False, str(exc))
+        finally:
+            self.api_key = ""
+
+
 class GpuSampler(QObject):
     """Real GPU numbers via nvidia-smi when present; otherwise honestly unavailable."""
 
@@ -575,8 +609,11 @@ class Dashboard(QMainWindow):
         )
         self.shortcut_edit = QLineEdit(str(self.config.omen.fallback_shortcut))
 
-        card, form = self._form_card("Voice Recognition", "Speech-to-text runs locally with Faster-Whisper.")
-        form.addRow("Speech recognition model", self.stt_model_combo)
+        card, form = self._form_card(
+            "Voice Recognition",
+            "Faster-Whisper is loaded only when the dedicated audio API is disabled, unconfigured, or unavailable."
+        )
+        form.addRow("Local speech recognition model", self.stt_model_combo)
         body.addWidget(card)
         card, form = self._form_card("Silero VAD")
         form.addRow(self.vad_checkbox); body.addWidget(card)
@@ -586,6 +623,75 @@ class Dashboard(QMainWindow):
         form.addRow("Speech rate", self.tts_rate_spin)
         form.addRow(self.preview_voice_button)
         form.addRow(self.voice_model_note); body.addWidget(card)
+
+        # Dedicated audio API configuration. This is deliberately independent
+        # of the AI Provider card above (which configures chat/tool reasoning).
+        card, form = self._form_card(
+            "Audio API · Speech Recognition & Generation",
+            "Separate from the main AI model. Configure an OpenAI-compatible audio gateway. "
+            "If the gateway, model, network, or quota fails, ALICE uses local speech engines."
+        )
+        self.audio_api_enabled_checkbox = QCheckBox(
+            "Use online audio APIs first; automatically fall back to local"
+        )
+        self.audio_api_enabled_checkbox.setChecked(
+            bool(getattr(self.config.voice, "audio_api_enabled", True))
+        )
+        self.audio_api_base_url_edit = QLineEdit(
+            str(getattr(self.config.voice, "audio_api_base_url", "http://localhost:3001/v1"))
+        )
+        self.audio_api_base_url_edit.setPlaceholderText("https://audio-provider.example/v1")
+        self.audio_stt_model_edit = QLineEdit(
+            str(getattr(self.config.voice, "audio_stt_model", ""))
+        )
+        self.audio_stt_model_edit.setPlaceholderText("Exact speech-to-text model ID")
+        self.audio_stt_model_edit.setToolTip(
+            "Must be supported by the provider's POST /audio/transcriptions route."
+        )
+        self.audio_tts_model_edit = QLineEdit(
+            str(getattr(self.config.voice, "audio_tts_model", ""))
+        )
+        self.audio_tts_model_edit.setPlaceholderText("Exact text-to-speech model ID")
+        self.audio_tts_model_edit.setToolTip(
+            "Must be supported by the provider's POST /audio/speech route with WAV output."
+        )
+        self.audio_tts_voice_edit = QLineEdit(
+            str(getattr(self.config.voice, "audio_tts_voice", ""))
+        )
+        self.audio_tts_voice_edit.setPlaceholderText("Provider voice ID (optional)")
+        self.audio_api_key_edit = QLineEdit()
+        self.audio_api_key_edit.setEchoMode(QLineEdit.Password)
+        self.audio_api_key_edit.setPlaceholderText(
+            "Audio API key · leave blank to keep the saved key"
+        )
+        self.audio_api_clear_key_checkbox = QCheckBox("Clear the saved audio API key")
+        self.audio_api_timeout_spin = QSpinBox()
+        self.audio_api_timeout_spin.setRange(5, 300)
+        self.audio_api_timeout_spin.setValue(
+            int(getattr(self.config.voice, "audio_api_timeout", 45) or 45)
+        )
+        self.audio_api_test_button = QPushButton("Test audio API gateway")
+        self.audio_api_test_button.setObjectName("secondaryButton")
+        self.audio_api_test_status = muted_label("Not tested yet.")
+        self.audio_api_test_button.clicked.connect(self._test_audio_api_connection)
+        form.addRow(self.audio_api_enabled_checkbox)
+        form.addRow("Audio API base URL", self.audio_api_base_url_edit)
+        form.addRow("STT model ID", self.audio_stt_model_edit)
+        form.addRow("TTS model ID", self.audio_tts_model_edit)
+        form.addRow("TTS voice ID", self.audio_tts_voice_edit)
+        form.addRow("Audio API key", self.audio_api_key_edit)
+        form.addRow(self.audio_api_clear_key_checkbox)
+        form.addRow("Audio request timeout (seconds)", self.audio_api_timeout_spin)
+        form.addRow(self.audio_api_test_button)
+        form.addRow(self.audio_api_test_status)
+        form.addRow(muted_label(
+            "This adapter expects OpenAI-compatible /audio/transcriptions and /audio/speech endpoints. "
+            "A model merely appearing in a model list does not guarantee these audio routes are supported. "
+            "Gemini Live uses a stateful WebSocket session and needs a dedicated Live adapter or a gateway "
+            "that translates it; it is not a drop-in file-transcription/TTS endpoint."
+        ))
+        body.addWidget(card)
+
         card, form = self._form_card("Microphone")
         form.addRow(self.mute_checkbox)
         form.addRow("Microphone", self.mic_device_combo); body.addWidget(card)
@@ -729,6 +835,39 @@ class Dashboard(QMainWindow):
 
     def _on_api_probe_result(self, success: bool, detail: str) -> None:
         self.api_test_status.setText(("✓ " if success else "Connection failed: ") + detail)
+
+    def _test_audio_api_connection(self) -> None:
+        base_url = self.audio_api_base_url_edit.text().strip().rstrip("/")
+        if not base_url:
+            self.audio_api_test_status.setText("Enter an audio API base URL first.")
+            return
+        try:
+            from alice.ai.secret_store import unprotect_secret
+            if self.audio_api_clear_key_checkbox.isChecked():
+                api_key = ""
+            elif self.audio_api_key_edit.text().strip():
+                api_key = self.audio_api_key_edit.text().strip()
+            else:
+                api_key = unprotect_secret(
+                    getattr(self.config.voice, "audio_api_key_protected", "") or ""
+                )
+        except Exception as exc:
+            self.audio_api_test_status.setText(str(exc))
+            return
+        self.audio_api_test_button.setEnabled(False)
+        self.audio_api_test_status.setText("Testing audio API gateway…")
+        self._audio_api_probe_worker = AudioAPIProbeWorker(
+            base_url, api_key, self.audio_api_timeout_spin.value(), self
+        )
+        self._audio_api_probe_worker.result_ready.connect(
+            lambda success, detail: self.audio_api_test_status.setText(
+                ("✓ " if success else "Connection failed: ") + detail
+            )
+        )
+        self._audio_api_probe_worker.finished.connect(
+            lambda: self.audio_api_test_button.setEnabled(True)
+        )
+        self._audio_api_probe_worker.start()
 
     def _set_voice_debug_enabled(self, enabled: bool) -> None:
         """Persist the opt-in developer trace visibility preference."""
@@ -948,7 +1087,7 @@ class Dashboard(QMainWindow):
         threading.Thread(target=run, name=name, daemon=True).start()
 
     def _preview_selected_voice(self) -> None:
-        """Preview the currently selected local Kokoro voice without blocking the UI."""
+        """Preview the currently configured primary TTS path without blocking the UI."""
         self.config.voice.tts_engine = "kokoro"
         self.config.voice.tts_language = str(self.tts_language_combo.currentData() or "en-us")
         self.config.voice.tts_voice = str(self.tts_voice_combo.currentData() or "af_heart")
@@ -1310,6 +1449,19 @@ class Dashboard(QMainWindow):
             self.config.voice.tts_language = str(self.tts_language_combo.currentData() or "en-us")
             self.config.voice.tts_voice = str(self.tts_voice_combo.currentData() or "af_heart")
             self.config.voice.tts_rate = self.tts_rate_spin.value()
+            self.config.voice.audio_api_enabled = self.audio_api_enabled_checkbox.isChecked()
+            self.config.voice.audio_api_base_url = self.audio_api_base_url_edit.text().strip().rstrip("/")
+            self.config.voice.audio_stt_model = self.audio_stt_model_edit.text().strip()
+            self.config.voice.audio_tts_model = self.audio_tts_model_edit.text().strip()
+            self.config.voice.audio_tts_voice = self.audio_tts_voice_edit.text().strip()
+            self.config.voice.audio_api_timeout = self.audio_api_timeout_spin.value()
+            if self.audio_api_clear_key_checkbox.isChecked():
+                self.config.voice.audio_api_key_protected = ""
+            elif self.audio_api_key_edit.text().strip():
+                from alice.ai.secret_store import protect_secret
+                self.config.voice.audio_api_key_protected = protect_secret(
+                    self.audio_api_key_edit.text().strip()
+                )
             self.config.ai.base_url = self.ai_url_edit.text().strip().rstrip("/")
             self.config.ai.model_name = self.model_name_edit.text().strip()
             self.config.ai.provider_mode = str(self.ai_mode_combo.currentData() or "offline")
@@ -1344,6 +1496,8 @@ class Dashboard(QMainWindow):
             self.config.save()
             self.api_key_edit.clear()
             self.api_clear_key_checkbox.setChecked(False)
+            self.audio_api_key_edit.clear()
+            self.audio_api_clear_key_checkbox.setChecked(False)
             # UI-only preferences live in QSettings, not in ALICE's config file.
             self._apply_orb_prefs_live()
             self.orb_prefs.enabled = self.orb_enable_checkbox.isChecked()
@@ -1355,7 +1509,8 @@ class Dashboard(QMainWindow):
             QMessageBox.information(
                 self, "Settings saved",
                 "Settings saved. Restart ALICE to apply provider, microphone, and hotkey changes. "
-                "Offline mode uses LM Studio; API mode uses the configured remote model while desktop tools remain local."
+                "The audio API is configured independently and falls back to local STT/TTS when unavailable. "
+                "Offline mode uses LM Studio; API mode uses the configured remote chat model while desktop tools remain local."
             )
         except Exception as exc:
             logger.exception("Could not save ALICE settings")
@@ -1404,7 +1559,7 @@ class Dashboard(QMainWindow):
         try:
             st = self.voice_pipeline.get_status()
             self.voice_card.set_value(
-                f"STT: Faster-Whisper ({self.config.voice.stt_model}) · TTS: {st['tts_engine']}",
+                f"STT: {st.get('stt_engine', 'Faster-Whisper (lazy)')} · TTS: {st['tts_engine']}",
                 f"VAD: {st['vad']}" + (" · speaking" if st["speaking"] else ""))
         except Exception:
             self.voice_card.set_value("Unavailable")
