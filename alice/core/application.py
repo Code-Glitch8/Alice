@@ -1147,17 +1147,26 @@ Call computer-control tools only when the user explicitly requests a computer ac
 
             elif tool.name == "remember_information":
                 tool_def["function"]["parameters"]["properties"] = {
-                    "key": {"type": "string", "description": "Short title for the fact or preference"},
-                    "value": {"type": "string", "description": "Non-sensitive fact the user explicitly asked to remember"},
-                    "category": {"type": "string", "description": "Optional category such as preference, project, or workflow"},
+                    "key": {"type": "string", "description": "Short stable title for a useful fact, project, preference, decision, or folder structure"},
+                    "value": {"type": "string", "description": "Durable, non-sensitive information that will likely help in future conversations"},
+                    "category": {"type": "string", "description": "Optional category such as profile, preference, project, workflow, or folder_structure"},
                 }
                 tool_def["function"]["parameters"]["required"] = ["key", "value"]
             elif tool.name == "recall_information":
                 tool_def["function"]["parameters"]["properties"] = {
-                    "query": {"type": "string", "description": "Search phrase for previously saved local memories"},
+                    "query": {"type": "string", "description": "Search phrase for relevant saved local memories"},
                     "limit": {"type": "integer", "description": "Maximum number of results (1 to 10)", "default": 5},
                 }
                 tool_def["function"]["parameters"]["required"] = ["query"]
+            elif tool.name == "list_information":
+                tool_def["function"]["parameters"]["properties"] = {
+                    "limit": {"type": "integer", "description": "Maximum number of memories to list", "default": 100},
+                }
+            elif tool.name == "forget_information":
+                tool_def["function"]["parameters"]["properties"] = {
+                    "key": {"type": "string", "description": "Exact title of the memory the user asked ALICE to delete"},
+                }
+                tool_def["function"]["parameters"]["required"] = ["key"]
             elif tool.name == "inspect_active_window":
                 tool_def["function"]["parameters"]["properties"] = {}
             elif tool.name == "click_ui_element":
