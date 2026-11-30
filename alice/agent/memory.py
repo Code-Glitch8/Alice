@@ -123,9 +123,8 @@ class AgentMemory:
             return {"status": "error", "message": "Enter a specific memory search phrase.", "memories": []}
         matches = []
         for item in self._load():
-            haystack = (
-                str(item.get("key", "")) + " " + str(item.get("value", "")) + " "
-                + str(item.get("category", "")
+            haystack = " ".join(
+                str(item.get(field, "")) for field in ("key", "value", "category")
             ).casefold()
             score = sum(1 for term in terms if term in haystack)
             if score:
