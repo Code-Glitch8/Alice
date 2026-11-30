@@ -1,4 +1,4 @@
-"""Small, local-only memory store for explicitly requested non-sensitive facts."""
+"""Local, privacy-filtered long-term memory for ALICE."""
 from __future__ import annotations
 
 import json
@@ -15,6 +15,31 @@ _BLOCKED_PATTERNS = (
     r"\bone[\s_-]*time[\s_-]*password\b", r"\botp\b", r"\brecovery[\s_-]*code\b",
     r"\bverification[\s_-]*code\b", r"\bcredit[\s_-]*card\b", r"\bbank[\s_-]*account\b",
     r"\bhome[\s_-]*address\b", r"\bphone[\s_-]*number\b",
+)
+
+# Safe, general-purpose context supplied by the user across earlier ALICE/project
+# conversations. This is written only to the local ALICE data directory on first run.
+_STARTER_PROFILE = (
+    (
+        "Development environment",
+        "Uses Windows 11 on an HP Victus laptop. Builds software with Python, C++, Kotlin/Android, JavaScript/web technologies, and Arduino.",
+        "profile",
+    ),
+    (
+        "Development workflow preferences",
+        "Prefers GitHub repositories and GitHub Actions for source control and builds. Values complete implementations, practical step-by-step instructions, and truthful reporting of what was actually tested or built.",
+        "preference",
+    ),
+    (
+        "Ongoing projects",
+        "Projects include ALICE (a local-first Windows AI assistant), FocusFlow (an Android study-focus app), SnapGPT (a JEE-oriented assistant), DriveLink (vehicle awareness/navigation), Mathematical Orchestra (math and audio visualization), JEE PYQ Studio, and ZCO/NCO preparation tools.",
+        "projects",
+    ),
+    (
+        "Study and interests",
+        "Interested in programming, building games and software, Class 11 PCM/JEE preparation, and programming olympiad practice.",
+        "interests",
+    ),
 )
 
 
@@ -34,10 +59,37 @@ class AgentMemory:
         if len(text) > max_length:
             raise ValueError(f"{label} must be {max_length} characters or fewer.")
         if any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in _BLOCKED_PATTERNS):
-            raise ValueError("ALICE memory does not store passwords, credentials, codes, or sensitive personal/financial details.")
+            raise ValueError(
+                "ALICE memory does not store passwords, credentials, codes, "
+                "or sensitive personal/financial details."
+            )
         return text
 
+    def seed_starter_profile(self) -> dict[str, Any]:
+        """Write a small safe starter profile only when no memory file exists."""
+        if not self.enabled:
+            return {"status": "blocked", "message": "Memory saving is disabled in ALICE privacy settings."}
+        if self.path.exists():
+            return {"status": "skipped", "message": "Existing ALICE memory was left unchanged."}
+
+        now = datetime.now(timezone.utc).isoformat()
+        items = []
+        for key, value, category in _STARTER_PROFILE:
+            items.append({
+                "key": self._text(key, "Memory title", 80),
+                "value": self._text(value, "Memory value", 2000),
+                "category": category,
+                "updated_at": now,
+            })
+        self._save(items)
+        return {
+            "status": "success",
+            "message": f"Initialized ALICE's local starter profile with {len(items)} useful facts.",
+            "count": len(items),
+        }
+
     def remember(self, key: str, value: str, category: str = "general") -> dict[str, Any]:
+        """Create or update a durable non-sensitive memory item."""
         if not self.enabled:
             return {"status": "blocked", "message": "Memory saving is disabled in ALICE privacy settings."}
         safe_key = self._text(key, "Memory title", 80)
@@ -63,6 +115,7 @@ class AgentMemory:
         }
 
     def recall(self, query: str, limit: int = 5) -> dict[str, Any]:
+        """Return locally stored items that match a search phrase."""
         if not self.enabled:
             return {"status": "blocked", "message": "Memory access is disabled in ALICE privacy settings.", "memories": []}
         terms = [term.casefold() for term in re.findall(r"[\w-]{2,}", str(query or ""))]
@@ -70,7 +123,10 @@ class AgentMemory:
             return {"status": "error", "message": "Enter a specific memory search phrase.", "memories": []}
         matches = []
         for item in self._load():
-            haystack = (str(item.get("key", "")) + " " + str(item.get("value", "")) + " " + str(item.get("category", ""))).casefold()
+            haystack = (
+                str(item.get("key", "")) + " " + str(item.get("value", "")) + " "
+                + str(item.get("category", "")
+            ).casefold()
             score = sum(1 for term in terms if term in haystack)
             if score:
                 matches.append((score, item))
@@ -89,6 +145,25 @@ class AgentMemory:
             "message": f"Found {len(results)} relevant local memory item(s).",
             "memories": results,
         }
+
+    def list_memories(self, limit: int = 100) -> dict[str, Any]:
+        """List saved memory items so the user can inspect ALICE's memory."""
+        if not self.enabled:
+            return {"status": "blocked", "message": "Memory access is disabled in ALICE privacy settings.", "memories": []}
+        items = self._load()[:max(1, min(int(limit), self.max_entries))]
+        return {"status": "success", "memories": items, "count": len(items)}
+
+    def forget(self, key: str) -> dict[str, Any]:
+        """Delete a memory by its exact title."""
+        if not self.enabled:
+            return {"status": "blocked", "message": "Memory access is disabled in ALICE privacy settings."}
+        safe_key = self._text(key, "Memory title", 80)
+        items = self._load()
+        remaining = [item for item in items if str(item.get("key", "")).casefold() != safe_key.casefold()]
+        if len(remaining) == len(items):
+            return {"status": "not_found", "message": f"No memory titled '{safe_key}' was found."}
+        self._save(remaining)
+        return {"status": "success", "message": f"Forgot '{safe_key}' from ALICE's local memory."}
 
     def _load(self) -> list[dict[str, Any]]:
         if not self.path.exists():
