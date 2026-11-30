@@ -129,7 +129,7 @@ class AudioAPI:
                 headers=self._headers(),
                 data={"model": self.stt_model, "response_format": "json"},
                 files={"file": ("alice-recording.wav", wav_data, "audio/wav")},
-                timeout=self.timeout,
+                timeout=(5, self.timeout),
             )
             self._check_response(response)
             try:
@@ -170,7 +170,7 @@ class AudioAPI:
                 self._url("audio/speech"),
                 headers=self._headers(),
                 json=body,
-                timeout=self.timeout,
+                timeout=(5, self.timeout),
             )
             self._check_response(response)
             audio_bytes = response.content
