@@ -183,3 +183,24 @@ def test_default_api_endpoint_is_freellmapi_local_gateway():
 
     config = Config()
     assert config.ai.api_base_url == "http://localhost:3001/v1"
+
+
+def test_legacy_openrouter_config_migrates_to_freellmapi(tmp_path):
+    import json
+    from alice.core.config import Config
+
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({
+        "ai": {
+            "provider_mode": "api",
+            "api_base_url": "https://openrouter.ai/api/v1",
+            "api_model": "openrouter/free",
+            "api_key_protected": "encrypted-existing-key"
+        }
+    }), encoding="utf-8")
+
+    migrated = Config.load(config_path)
+    assert migrated.ai.api_base_url == "http://localhost:3001/v1"
+    assert migrated.ai.api_model == ""
+    # Keep the encrypted value so the user can replace it from Settings if needed.
+    assert migrated.ai.api_key_protected == "encrypted-existing-key"
