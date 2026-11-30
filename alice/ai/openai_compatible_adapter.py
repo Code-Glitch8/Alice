@@ -26,7 +26,8 @@ class OpenAICompatibleError(RuntimeError):
 
 
 class OpenAICompatibleAdapter(AIProvider):
-    """Client for providers exposing /models and /chat/completions."""
+    """Client for FreeLLMAPI's OpenAI-compatible /v1 API."""
+
 
     def __init__(self, config: Any, api_key_override: Optional[str] = None):
         self.config = config
@@ -159,18 +160,6 @@ class OpenAICompatibleAdapter(AIProvider):
         exact = next((item for item in available if item["id"].casefold() == target), None)
         if exact:
             return exact
-        # OpenRouter documents openrouter/free as a virtual router alias; it
-        # need not appear as an ordinary catalogue model ID.
-        hostname = (urlparse(self.base_url).hostname or "").lower()
-        if target == "openrouter/free" and hostname.endswith("openrouter.ai"):
-            return {
-                "id": requested,
-                "name": "OpenRouter Free Models Router",
-                "loaded": False,
-                "loaded_instances": [],
-                "supports_tool_calling": self.tools_enabled,
-                "raw": {"virtual_alias": True},
-            }
         if not available:
             raise OpenAICompatibleError("The provider returned no available models from /models.")
         choices = ", ".join(item["id"] for item in available[:12])
