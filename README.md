@@ -153,6 +153,23 @@ New file tools: `read_file(path)` and `move_file(src, dst)`. File reads are text
 - `system_info` - Get CPU/RAM info
 - `emergency_stop` - Emergency stop (moves mouse to corner)
 
+## FreeLLMAPI (optional API mode)
+
+ALICE supports FreeLLMAPI through its OpenAI-compatible local API. Start the FreeLLMAPI desktop/local service, then open ALICE **Settings → AI Provider**, choose **FreeLLMAPI (local gateway)**, and use:
+
+- Base URL: `http://localhost:3001/v1`
+- Model ID: an exact model ID returned by FreeLLMAPI's `/v1/models` endpoint.
+- API key: the key configured in FreeLLMAPI.
+- Tool calling: enabled when the selected FreeLLMAPI model supports function calling.
+
+Use **Test API connection** before switching to API mode. The API key is protected with Windows DPAPI in ALICE's configuration. Only inference and the conversation/tool metadata sent to the model leave the local agent; Windows desktop automation still runs locally. ALICE no longer includes an OpenRouter-specific preset or model alias.
+
+## Local long-term memory
+
+ALICE initializes a small starter profile and stores future memories in `agent_memory.json` under the configured ALICE data directory (default `D:\\Alice`). The memory file is local to the user's machine and is not part of the GitHub source tree. ALICE can curate durable project names, purposes, technical decisions, useful folder structures, preferences, and progress. It should avoid temporary details and never store credentials or sensitive personal/financial information.
+
+Ask ALICE what it remembers to inspect the saved entries, ask it to update a memory by referring to its title, or ask it to forget a specific title. Disabling **Save memory** in privacy settings blocks memory reads and writes.
+
 ## Verify the connection
 
 From the repository root (the directory containing the `alice` package):
