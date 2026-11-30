@@ -163,6 +163,7 @@ class Dashboard(QMainWindow):
         self.voice_gate: Callable[[], bool] = lambda: True
         self.ui_settings = QSettings("ALICE", "UI")
         self.orb_prefs = OrbPreferences(defaults=getattr(config, "orb", None))
+        self.setWindowIcon(make_icon("alice", theme.CYAN, 64))
         self.setWindowTitle("ALICE — Local Windows AI Assistant")
         self.resize(1180, 780)
         self.setMinimumSize(900, 620)
@@ -1420,7 +1421,7 @@ class Dashboard(QMainWindow):
         self.tray_icon = None
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
-        self.tray_icon = QSystemTrayIcon(make_icon("orb", theme.CYAN, 32), self)
+        self.tray_icon = QSystemTrayIcon(make_icon("alice", theme.CYAN, 32), self)
         self.tray_icon.setToolTip("ALICE — Local desktop assistant")
         menu = QMenu(self)
         show_action = QAction("Open ALICE", self)
@@ -1498,6 +1499,7 @@ def run_dashboard(config: Any, orb: Any = None, event_bus: Any = None) -> int:
     from alice.dashboard.runtime_worker import RuntimeWorker
 
     app = QApplication.instance() or QApplication([])
+    app.setWindowIcon(make_icon("alice", theme.CYAN, 64))
     theme.apply_theme(app)
     worker = RuntimeWorker(config)
     dashboard = Dashboard(config, orb, worker)
